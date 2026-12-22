@@ -1,7 +1,7 @@
 import { Download } from 'lucide-react';
 import { isNativeApp } from '../lib/nativeApp.js';
 
-export const APK_DOWNLOAD_URL = '/downloads/Earnify-1.1.3.apk';
+export const APK_DOWNLOAD_URL = '/downloads/Earnify-1.1.4.apk';
 
 export function isAndroidMobileWeb() {
   if (isNativeApp()) return false;

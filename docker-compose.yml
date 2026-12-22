@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: earnify-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: earnify
+      POSTGRES_PASSWORD: earnify
+      POSTGRES_DB: earnify
+    ports:
+      - "5432:5432"
+    volumes:
+      - earnify_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U earnify -d earnify"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  earnify_pgdata:

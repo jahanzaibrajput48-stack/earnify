@@ -1,0 +1,265 @@
+/* Content boost system (2026-12-13) */
+.boost-page { --boost-radius: 16px; }
+
+.boost-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 14px;
+}
+.boost-notice strong { display: block; font-size: 13px; margin-bottom: 2px; }
+
+.boost-card { margin-bottom: 14px; overflow: hidden; }
+
+.boost-active {
+  padding: 16px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(135deg, var(--gold-soft), transparent 60%);
+}
+.boost-active-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.boost-active-top .meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.boost-active-top .meta strong { font-size: 13px; }
+.boost-active-count { text-align: right; display: flex; flex-direction: column; gap: 2px; }
+.boost-active-count strong { font-size: 18px; color: var(--gold); font-variant-numeric: tabular-nums; }
+
+.boost-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+  margin: 8px 0;
+}
+.boost-progress span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--gold-deep), var(--gold));
+  transition: width 0.6s ease;
+}
+
+.boost-posts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+.boost-post {
+  position: relative;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: var(--card-2, rgba(255, 255, 255, 0.04));
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+  text-align: left;
+}
+.boost-post:hover { transform: translateY(-1px); }
+.boost-post.is-selected { border-color: var(--gold); }
+.boost-post .lift {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 6px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
+  color: #fff;
+}
+.boost-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--gold);
+  color: #201304;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.boost-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 9 / 14;
+  background: var(--line);
+  overflow: hidden;
+  position: relative;
+}
+.boost-thumb.is-large {
+  width: 56px;
+  height: 72px;
+  aspect-ratio: auto;
+  border-radius: 10px;
+  flex: none;
+}
+.boost-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.boost-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.boost-methods {
+  display: flex;
+  gap: 8px;
+}
+.boost-method {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  position: relative;
+  flex-wrap: wrap;
+}
+.boost-method .fs-9 { flex-basis: 100%; text-align: center; }
+.boost-method.active {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+}
+
+.boost-options {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.boost-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  min-width: 96px;
+  text-align: left;
+}
+.boost-option strong { font-size: 13px; }
+.boost-option span { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; opacity: 0.8; }
+.boost-option.active { border-color: var(--gold); background: var(--gold-soft); }
+
+.boost-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--card-2, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--line);
+}
+.boost-summary .btn { align-self: flex-start; }
+
+.boost-ad-box {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--line-strong);
+}
+.boost-ad-box strong { font-size: 13px; }
+
+.boost-history-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.boost-history-row .boost-thumb { width: 36px; height: 46px; border-radius: 8px; flex: none; }
+.boost-history-row .meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.boost-history-row .meta strong {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.boost-ad-modal { display: flex; flex-direction: column; gap: 10px; }
+.boost-ad-stage {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #000;
+  aspect-ratio: 16 / 9;
+}
+.boost-ad-stage video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.boost-ad-poster {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background-size: cover;
+  background-position: center;
+  color: #fff;
+  font-size: 14px;
+  padding: 16px;
+  text-align: center;
+}
+.boost-ad-timer {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .boost-posts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .boost-active-count strong { font-size: 15px; }
+}
+
+/* Admin → Boosts tab */
+.admin-boost-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.admin-boost-option {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.admin-boost-option .field { flex: 1; min-width: 0; }
+.admin-boost-option .icon-btn { margin-bottom: 4px; }
+

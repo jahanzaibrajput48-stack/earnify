@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+web/dist/
+releases/
+
+# Environment & secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+*.jks
+.keystore-pass.txt
+private-accounts.txt
+firebase-service-account.json
+google-services.json
+.tunnel-token.txt
+.public-url.txt
+
+# Local data
+server/.pglite/
+server/.pglite-*/
+server/uploads/*
+!server/uploads/.gitkeep
+server/backups/
+postgres/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Vercel
+.vercel/

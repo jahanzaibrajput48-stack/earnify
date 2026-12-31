@@ -57,6 +57,11 @@ export const config = {
     from: process.env.SMTP_FROM || process.env.SMTP_USER || '',
     fromName: process.env.SMTP_FROM_NAME || 'Earnify',
   },
+  brevo: {
+    apiKey: (process.env.BREVO_API_KEY || '').trim(),
+    from: (process.env.BREVO_FROM || process.env.SMTP_FROM || process.env.SMTP_USER || '').trim(),
+    fromName: process.env.BREVO_FROM_NAME || process.env.SMTP_FROM_NAME || 'Earnify',
+  },
   twilio: {
     sid: process.env.TWILIO_ACCOUNT_SID || '',
     token: process.env.TWILIO_AUTH_TOKEN || '',

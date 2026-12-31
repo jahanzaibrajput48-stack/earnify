@@ -10,12 +10,20 @@ function smtpReady() {
   return Boolean(config.smtp.host && config.smtp.user && config.smtp.pass && config.smtp.from);
 }
 
+function brevoReady() {
+  return Boolean(config.brevo.apiKey && config.brevo.from);
+}
+
+function emailReady() {
+  return smtpReady() || brevoReady();
+}
+
 function smsReady() {
   return Boolean(config.twilio.sid && config.twilio.token && config.twilio.from);
 }
 
 export function deliveryReady() {
-  return { email: smtpReady(), sms: smsReady(), firebase: firebaseEnabled() };
+  return { email: emailReady(), sms: smsReady(), firebase: firebaseEnabled() };
 }
 
 export function mobileProvider() {
@@ -30,11 +38,11 @@ export function mobileProvider() {
 export function assertDeliveryConfigured(channels = ['mobile', 'email']) {
   if (config.otpDevMode) return;
   const list = Array.isArray(channels) ? channels : [channels];
-  if (list.includes('email') && !smtpReady()) {
+  if (list.includes('email') && !emailReady()) {
     throw new ApiError(
       503,
       'OTP_DELIVERY_UNCONFIGURED',
-      'Real OTP delivery needs SMTP_* values in server/.env, or set OTP_DEV_MODE=true.',
+      'Real OTP delivery needs SMTP_* or BREVO_API_KEY in server/.env, or set OTP_DEV_MODE=true.',
     );
   }
   if (list.includes('mobile') && mobileProvider() === 'none') {
@@ -193,6 +201,33 @@ export function buildOtpEmail({ code, displayName, purpose = 'default', unsubscr
 async function sendEmail({ to, code, displayName, purpose }) {
   const optOutUrl = unsubscribeUrl(to);
   const mail = buildOtpEmail({ code, displayName, purpose, unsubscribeUrl: optOutUrl });
+  if (brevoReady()) {
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': config.brevo.apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: config.brevo.fromName, email: config.brevo.from },
+        to: [{ email: to }],
+        subject: mail.subject,
+        htmlContent: mail.html,
+        textContent: mail.text,
+        headers: {
+          'List-Unsubscribe': `<${optOutUrl}>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`Brevo ${response.status}: ${detail.slice(0, 200)}`);
+    }
+    return;
+  }
   await mailer().sendMail({
     from: senderFrom(),
     to,

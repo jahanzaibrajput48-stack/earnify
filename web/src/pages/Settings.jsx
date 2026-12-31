@@ -322,7 +322,7 @@ export function Settings() {
             <div className="card-head">
               <div>
                 <h3><Bell size={14} /> Notifications</h3>
-                <p className="sub">Messages, gifts aur live alerts phone par pane ke liye notifications ON rakhein.</p>
+                <p className="sub">Keep notifications on to get messages, gifts and live alerts on your phone.</p>
               </div>
               <span className={cx('badge', pushStatus.permission === 'granted' && pushStatus.registered ? 'badge-emerald' : 'badge-amber')}>
                 {pushStatus.permission === 'granted'
@@ -352,7 +352,7 @@ export function Settings() {
                 )}
               </div>
               <p className="settings-note">
-                Agar permission Blocked hai to phone ki Settings → Apps → Earnify → Notifications me allow karein, phir app par wapas aayein. Test notification phone ke notification shade me aayegi.
+                If the permission is Blocked, allow it in phone Settings → Apps → Earnify → Notifications, then come back to the app. The test notification will appear in your phone's notification shade.
               </p>
             </div>
           </section>
@@ -392,7 +392,7 @@ export function Settings() {
             <div className="card-head">
               <div>
                 <h3><Megaphone size={14} /> Ad preferences</h3>
-                <p className="sub">Third-party ads by default on rehte hain; yahan se band ya on kar sakte hain.</p>
+                <p className="sub">Third-party ads are on by default; you can turn them off or on here.</p>
               </div>
             </div>
             <div className="settings-body">
@@ -401,8 +401,8 @@ export function Settings() {
                   <strong>{adConsent === 'granted' ? 'Ads allowed' : 'Third-party ads off'}</strong>
                   <span>
                     {adConsent === 'granted'
-                      ? 'Third-party ads dikh rahe hain. Band karna ho to Turn off dabayein.'
-                      : 'Allow karne par feed, post aur Explore me ads dikhenge.'}
+                      ? 'Third-party ads are showing. Tap Turn off to stop them.'
+                      : 'When allowed, ads will show in feed, posts and Explore.'}
                   </span>
                 </div>
                 <div className="row gap-7">

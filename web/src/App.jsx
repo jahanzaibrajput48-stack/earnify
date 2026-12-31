@@ -28,6 +28,7 @@ const Messages = page(() => import('./pages/Messages.jsx'), 'Messages');
 const WalletPage = page(() => import('./pages/Wallet.jsx'), 'WalletPage');
 const Activity = page(() => import('./pages/Activity.jsx'), 'Activity');
 const Leaderboard = page(() => import('./pages/Leaderboard.jsx'), 'Leaderboard');
+const Agency = page(() => import('./pages/Agency.jsx'), 'Agency');
 const Studio = page(() => import('./pages/Studio.jsx'), 'Studio');
 const Analytics = page(() => import('./pages/Analytics.jsx'), 'Analytics');
 const Boost = page(() => import('./pages/Boost.jsx'), 'Boost');
@@ -164,6 +165,7 @@ function Shell() {
             <Route path="/wallet" element={<WalletPage />} />
             <Route path="/activity" element={<Activity />} />
             <Route path="/leaderboard" element={<Leaderboard />} />
+            <Route path="/agency" element={<Agency />} />
             <Route path="/studio" element={<Studio />} />
             <Route path="/analytics" element={<Analytics />} />
             <Route path="/boost" element={<Boost />} />

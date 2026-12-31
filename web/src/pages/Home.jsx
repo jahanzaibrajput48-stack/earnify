@@ -7,11 +7,16 @@ import { api } from '../lib/api.js';
 import { useApp } from '../context/AppContext.jsx';
 import { Avatar } from '../components/Avatar.jsx';
 import { DisplayAd } from '../components/DisplayAd.jsx';
+import { FirstGiftCard } from '../components/FirstGiftCard.jsx';
 import { NetworkAd } from '../components/NetworkAd.jsx';
 import { HomeCard } from '../components/HomeCard.jsx';
 import { StoriesRow } from '../components/StoriesRow.jsx';
 import { EmptyState, Skeleton, Spinner } from '../components/ui.jsx';
 import { cx, formatNumber } from '../lib/format.js';
+
+function newFeedSeed() {
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function mixForHome(list) {
   const posts = list.filter((post) => post.type !== 'reel');
@@ -182,6 +187,7 @@ export function Home() {
   const [liveInvites, setLiveInvites] = useState([]);
   const [inviteBusy, setInviteBusy] = useState(null);
   const sentinel = useRef(null);
+  const seedRef = useRef(newFeedSeed());
 
   const adEvery = Math.max(1, Math.min(50, Number(platform?.adInterval) || 1));
 
@@ -190,8 +196,8 @@ export function Home() {
     else setLoading(true);
     try {
       const [postData, reelData] = await Promise.all([
-        api.get(`/feed?tab=foryou&page=${nextPage}&limit=6&kind=posts`),
-        api.get(`/feed?tab=foryou&page=${nextPage}&limit=2&kind=reels`),
+        api.get(`/feed?tab=foryou&page=${nextPage}&limit=6&kind=posts&seed=${seedRef.current}`),
+        api.get(`/feed?tab=foryou&page=${nextPage}&limit=2&kind=reels&seed=${seedRef.current}`),
       ]);
       const seen = new Set();
       const batch = [...(postData.items || []), ...(reelData.items || [])].filter((post) => {
@@ -215,8 +221,14 @@ export function Home() {
   }, [toast]);
 
   useEffect(() => {
+    seedRef.current = newFeedSeed();
     loadFeed(1);
   }, [loadFeed]);
+
+  const refreshFeed = () => {
+    seedRef.current = newFeedSeed();
+    loadFeed(1);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -262,7 +274,7 @@ export function Home() {
       await api.post(`/live/${invite.postId}/invite/respond`, { action });
       setLiveInvites((current) => current.filter((item) => item.id !== invite.id));
       if (action === 'accept') navigate(`/collab/${invite.postId}`);
-      else toast('Collab invite decline ho gaya.', 'info');
+      else toast('Collab invite declined.', 'info');
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -300,8 +312,8 @@ export function Home() {
             <div key={invite.id} className="live-invite-banner">
               <Avatar src={invite.host.avatarUrl} name={invite.host.displayName} color={invite.host.avatarColor} size="sm" ring />
               <div className="lib-text">
-                <strong>{invite.host.displayName} <span>ne collab invite bheja</span></strong>
-                <span>@{invite.host.username} ki live{invite.caption ? ` · ${invite.caption}` : ''}</span>
+                <strong>{invite.host.displayName} <span>sent a collab invite</span></strong>
+                <span>@{invite.host.username}&apos;s live{invite.caption ? ` · ${invite.caption}` : ''}</span>
               </div>
               <button
                 type="button"
@@ -323,12 +335,13 @@ export function Home() {
             </div>
           ))}
           <StoriesRow />
+          <FirstGiftCard />
 
           <div className="home-tabs-row home-refresh-row">
             <button
               type="button"
               className="btn btn-ghost btn-icon btn-sm"
-              onClick={() => loadFeed(1)}
+              onClick={refreshFeed}
               aria-label="Refresh feed"
               title="Refresh feed"
             >

@@ -101,7 +101,7 @@ export function cx(...parts) {
 }
 
 export function signedAmount(type, amount) {
-  const credit = ['ad_reward', 'p2p_receive', 'deposit', 'stock_sell', 'welcome_bonus', 'admin_adjustment', 'referral_bonus', 'referral_commission', 'daily_bonus'];
+  const credit = ['ad_reward', 'p2p_receive', 'deposit', 'stock_sell', 'welcome_bonus', 'admin_adjustment', 'referral_bonus', 'referral_commission', 'daily_bonus', 'diamond_deposit', 'diamond_convert_in', 'diamond_gift_received', 'diamond_withdrawal_refund', 'gift_received', 'first_gift_bonus', 'super_chat_received', 'race_win', 'creator_earning', 'agency_commission'];
   return `${credit.includes(type) ? '+' : '−'}${formatEfy(amount)}`;
 }
 

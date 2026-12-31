@@ -12,7 +12,7 @@ import {
   getQuota,
   platformPublic,
 } from '../services/economy.js';
-import { ApiError, clampInt, dec, h, money, roundMoney, uuid } from '../utils.js';
+import { ApiError, clampInt, dec, h, isUuid, money, roundMoney, uuid } from '../utils.js';
 
 const router = Router();
 
@@ -51,7 +51,7 @@ router.get(
       quotaView(req.user.id, req.user.daily_ad_limit, req.user.level_daily_ad_limit),
       query(
         `SELECT COUNT(*)::int AS c FROM ads
-         WHERE status = 'active' AND slot_watch = TRUE
+         WHERE status = 'active' AND slot_watch = TRUE AND network IS NULL
            AND spend + reward_efy <= budget_cap`,
       ),
     ]);
@@ -100,20 +100,28 @@ router.get(
 
     if (adDue) {
       const feeDefault = Number(settings.platform_fee_percent);
-      const { rows: adRows } = await query(
-        `SELECT a.* FROM ads a
-         WHERE a.status = 'active' AND a.${slotColumn} = TRUE
-           AND a.spend + a.reward_efy <= a.budget_cap
-           AND (SELECT COUNT(*) FROM ad_engagements e
-                WHERE e.ad_id = a.id AND e.user_id = $1::uuid AND e.view_date = CURRENT_DATE
-                  AND e.status = 'completed') < a.daily_quota_per_user
-           AND NOT EXISTS (SELECT 1 FROM ad_engagements p
-                WHERE p.ad_id = a.id AND p.user_id = $1::uuid AND p.view_date = CURRENT_DATE
-                  AND p.status = 'pending' AND p.created_at > now() - interval '20 minutes')
-         ORDER BY random() LIMIT 1`,
-        [req.user.id],
-      );
-      const ad = adRows[0];
+      const wantAdmob = req.query.network === 'admob'
+        && settings.admob_rewarded_enabled !== false
+        && Boolean(String(settings.admob_rewarded_unit_id || '').trim());
+      const pickAd = async (network) => {
+        const filter = network ? 'a.network = $2' : 'a.network IS NULL';
+        const params = network ? [req.user.id, network] : [req.user.id];
+        const { rows } = await query(
+          `SELECT a.* FROM ads a
+           WHERE a.status = 'active' AND a.${slotColumn} = TRUE AND ${filter}
+             AND a.spend + a.reward_efy <= a.budget_cap
+             AND (SELECT COUNT(*) FROM ad_engagements e
+                  WHERE e.ad_id = a.id AND e.user_id = $1::uuid AND e.view_date = CURRENT_DATE
+                    AND e.status = 'completed') < a.daily_quota_per_user
+             AND NOT EXISTS (SELECT 1 FROM ad_engagements p
+                  WHERE p.ad_id = a.id AND p.user_id = $1::uuid AND p.view_date = CURRENT_DATE
+                    AND p.status = 'pending' AND p.created_at > now() - interval '20 minutes')
+           ORDER BY random() LIMIT 1`,
+          params,
+        );
+        return rows[0] || null;
+      };
+      const ad = (wantAdmob ? await pickAd('admob') : null) || await pickAd(null);
       if (ad) {
         const feePercent = dec(ad.platform_fee_percent ?? feeDefault);
         const gross = dec(ad.reward_efy);
@@ -173,12 +181,22 @@ router.get(
     const { rows } = await query(
       `SELECT id, advertiser, title, description, thumbnail_url, cta_url
        FROM ads
-       WHERE status = 'active' AND slot_feed = TRUE
+       WHERE status = 'active' AND slot_feed = TRUE AND network IS NULL
        ORDER BY random() LIMIT 3`,
     );
     if (rows.length) {
-      const ids = rows.map((row) => row.id);
-      query('UPDATE ads SET views = views + 1 WHERE id = ANY($1::uuid[])', [ids]).catch(() => {});
+      const fresh = [];
+      for (const row of rows) {
+        const ins = await query(
+          `INSERT INTO ad_display_views (ad_id, user_id) VALUES ($1, $2)
+           ON CONFLICT (ad_id, user_id, view_date) DO NOTHING RETURNING ad_id`,
+          [row.id, req.user.id],
+        );
+        if (ins.rows[0]) fresh.push(row.id);
+      }
+      if (fresh.length) {
+        await query('UPDATE ads SET views = views + 1 WHERE id = ANY($1::uuid[])', [fresh]);
+      }
     }
     res.json({
       items: rows.map((row) => ({
@@ -195,13 +213,24 @@ router.get(
 
 router.post(
   '/ads/display/:id/click',
-  requireAuth,
+  requireVerified,
   h(async (req, res) => {
+    if (!isUuid(req.params.id)) throw new ApiError(404, 'AD_NOT_FOUND', 'Ad not found.');
     const { rows } = await query(
-      `UPDATE ads SET clicks = clicks + 1 WHERE id = $1 AND status = 'active' RETURNING cta_url`,
+      `SELECT id, cta_url FROM ads
+       WHERE id = $1 AND status = 'active' AND slot_feed = TRUE AND network IS NULL`,
       [req.params.id],
     );
-    res.json({ ok: true, ctaUrl: rows[0]?.cta_url || null });
+    if (!rows[0]) throw new ApiError(404, 'AD_NOT_FOUND', 'Ad not found.');
+    const ins = await query(
+      `INSERT INTO ad_display_clicks (ad_id, user_id) VALUES ($1, $2)
+       ON CONFLICT (ad_id, user_id, click_date) DO NOTHING RETURNING ad_id`,
+      [rows[0].id, req.user.id],
+    );
+    if (ins.rows[0]) {
+      await query('UPDATE ads SET clicks = clicks + 1 WHERE id = $1', [rows[0].id]);
+    }
+    res.json({ ok: true, ctaUrl: rows[0].cta_url || null });
   }),
 );
 
@@ -215,6 +244,7 @@ router.post(
         watchedSeconds: z.coerce.number().int().min(0).max(3600),
       })
       .parse(req.body);
+    if (!isUuid(req.params.id)) throw new ApiError(404, 'ENGAGEMENT_NOT_FOUND', 'Ad session not found.');
 
     const outcome = await withTx(async (client) => {
       const settings = await getPlatformSettings(client);
@@ -235,6 +265,14 @@ router.post(
       if (engagement.status !== 'pending') {
         return { error: new ApiError(409, 'ENGAGEMENT_EXPIRED', 'This ad session expired. Watch again.') };
       }
+      const fakeGate = settings.fake_gate_enabled !== false;
+      const grace = Math.max(0, Math.min(30, Number(settings.ad_grace_seconds ?? 2)));
+      const admobMin = Math.max(0, Math.min(180, Number(settings.admob_min_watch_seconds ?? 5)));
+      const elapsedSec = Math.max(0, (Date.now() - new Date(engagement.created_at).getTime()) / 1000);
+      if (fakeGate && elapsedSec > 7200) {
+        await client.query("UPDATE ad_engagements SET status = 'expired' WHERE id = $1", [engagement.id]);
+        return { error: new ApiError(409, 'ENGAGEMENT_EXPIRED', 'This ad session expired. Watch again.') };
+      }
 
       const { rows: adRows } = await client.query('SELECT * FROM ads WHERE id = $1 FOR UPDATE', [
         req.params.id,
@@ -245,10 +283,26 @@ router.post(
         return { error: new ApiError(409, 'AD_UNAVAILABLE', 'This ad is no longer running.') };
       }
       const timerRequired = Number(settings.ad_timer_seconds) || Number(ad.avg_timer_seconds) || 15;
-      if (Number(body.watchedSeconds) < timerRequired - 1) {
-        return {
-          error: new ApiError(400, 'TIMER_NOT_COMPLETE', `Watch the full ${timerRequired}s to earn.`),
-        };
+      let storedWatched = Number(body.watchedSeconds);
+      if (ad.network === 'admob') {
+        if (fakeGate && admobMin > 0 && elapsedSec + 0.5 < admobMin) {
+          return {
+            error: new ApiError(400, 'AD_NOT_WATCHED', `Watch the full ad (${admobMin}s minimum) to earn.`),
+          };
+        }
+        if (fakeGate) storedWatched = Math.max(0, Math.round(Math.min(storedWatched, elapsedSec)));
+      } else {
+        if (storedWatched < timerRequired - 1) {
+          return {
+            error: new ApiError(400, 'TIMER_NOT_COMPLETE', `Watch the full ${timerRequired}s to earn.`),
+          };
+        }
+        if (fakeGate && elapsedSec + grace < timerRequired) {
+          return {
+            error: new ApiError(400, 'TIMER_NOT_COMPLETE', `Watch the full ${timerRequired}s to earn.`),
+          };
+        }
+        if (fakeGate) storedWatched = Math.min(storedWatched, Math.max(0, Math.ceil(elapsedSec + grace)));
       }
 
       const quota = await getOrCreateQuota(client, req.user.id);
@@ -314,7 +368,7 @@ router.post(
         `UPDATE ad_engagements SET status = 'completed', watched_seconds = $2,
            reward_efy = $3, fee_efy = $4, net_efy = $5, completed_at = now()
          WHERE id = $1`,
-        [engagement.id, body.watchedSeconds, money(gross), money(fee), money(net)],
+        [engagement.id, storedWatched, money(gross), money(fee), money(net)],
       );
       await client.query(
         `UPDATE ads SET views = views + 1, spend = spend + $2, updated_at = now() WHERE id = $1`,
@@ -390,6 +444,7 @@ router.post(
   requireVerified,
   h(async (req, res) => {
     const body = z.object({ engagementId: z.string().uuid() }).parse(req.body);
+    if (!isUuid(req.params.id)) throw new ApiError(404, 'AD_NOT_FOUND', 'Ad not found.');
     const { rows } = await query(
       `UPDATE ad_engagements SET clicked = TRUE
        WHERE id = $1 AND user_id = $2 AND ad_id = $3 AND clicked = FALSE

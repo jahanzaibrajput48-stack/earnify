@@ -114,15 +114,25 @@ const viewLens = (row) => ({
   description: row.description,
   cssFilter: row.css_filter,
   overlays: row.overlays || {},
+  imageUrl: row.image_url || '',
   sortOrder: row.sort_order,
   active: row.active,
 });
+
+function sanitizeLensImage(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  if (!/^\/uploads\/[A-Za-z0-9._-]+$/.test(text)) {
+    throw new ApiError(400, 'INVALID_LENS', 'Lens image must be an uploaded file.');
+  }
+  return text;
+}
 
 router.get(
   '/lenses',
   h(async (_req, res) => {
     const { rows } = await query(
-      `SELECT id, key, label, emoji, description, css_filter, overlays, sort_order, active
+      `SELECT id, key, label, emoji, description, css_filter, overlays, image_url, sort_order, active
        FROM live_lenses WHERE active = TRUE ORDER BY sort_order ASC, label ASC`,
     );
     res.setHeader('Cache-Control', 'public, max-age=30');
@@ -147,6 +157,7 @@ const lensSchema = z.object({
   description: z.string().trim().max(120).optional(),
   cssFilter: z.string().max(300).optional(),
   overlays: z.any().optional(),
+  imageUrl: z.string().trim().max(260).optional(),
   sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
   active: z.boolean().optional(),
 });
@@ -165,7 +176,7 @@ adminRouter.get(
   '/',
   h(async (_req, res) => {
     const { rows } = await query(
-      `SELECT id, key, label, emoji, description, css_filter, overlays, sort_order, active
+      `SELECT id, key, label, emoji, description, css_filter, overlays, image_url, sort_order, active
        FROM live_lenses ORDER BY sort_order ASC, label ASC`,
     );
     res.json({ lenses: rows.map(viewLens) });
@@ -178,18 +189,19 @@ adminRouter.post(
     const body = lensSchema.parse(req.body || {});
     const key = body.key.toLowerCase();
     if (!KEY_RE.test(key)) {
-      throw new ApiError(400, 'INVALID_LENS', 'Key sirf lowercase letters, digits, _ aur - ka ho (2–32 chars).');
+      throw new ApiError(400, 'INVALID_LENS', 'Key must be only lowercase letters, digits, _ and - (2–32 chars).');
     }
     const cssFilter = sanitizeCssFilter(body.cssFilter ?? 'none');
     const overlays = sanitizeOverlays(body.overlays);
+    const imageUrl = sanitizeLensImage(body.imageUrl);
     const existing = await query('SELECT id FROM live_lenses WHERE key = $1', [key]);
-    if (existing.rows[0]) throw new ApiError(409, 'LENS_EXISTS', 'Is key ka lens pehle se mojood hai.');
+    if (existing.rows[0]) throw new ApiError(409, 'LENS_EXISTS', 'A lens with this key already exists.');
     const id = uuid();
     const { rows } = await query(
-      `INSERT INTO live_lenses (id, key, label, emoji, description, css_filter, overlays, sort_order, active)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)
-       RETURNING id, key, label, emoji, description, css_filter, overlays, sort_order, active`,
-      [id, key, body.label, body.emoji || '✨', body.description || '', cssFilter, JSON.stringify(overlays), body.sortOrder ?? 200, body.active !== false],
+      `INSERT INTO live_lenses (id, key, label, emoji, description, css_filter, overlays, image_url, sort_order, active)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)
+       RETURNING id, key, label, emoji, description, css_filter, overlays, image_url, sort_order, active`,
+      [id, key, body.label, body.emoji || '✨', body.description || '', cssFilter, JSON.stringify(overlays), imageUrl, body.sortOrder ?? 200, body.active !== false],
     );
     const lens = viewLens(rows[0]);
     await auditLens(req, 'lens.create', id, null, lens);
@@ -201,11 +213,11 @@ adminRouter.patch(
   '/:id',
   h(async (req, res) => {
     const before = await query(
-      `SELECT id, key, label, emoji, description, css_filter, overlays, sort_order, active
+      `SELECT id, key, label, emoji, description, css_filter, overlays, image_url, sort_order, active
        FROM live_lenses WHERE id::text = $1 OR key = $1 LIMIT 1`,
       [String(req.params.id)],
     );
-    if (!before.rows[0]) throw new ApiError(404, 'LENS_NOT_FOUND', 'Lens nahi mila.');
+    if (!before.rows[0]) throw new ApiError(404, 'LENS_NOT_FOUND', 'Lens not found.');
     const current = viewLens(before.rows[0]);
     const body = lensSchema.partial().parse(req.body || {});
     const next = {
@@ -214,15 +226,16 @@ adminRouter.patch(
       description: body.description ?? current.description,
       cssFilter: body.cssFilter !== undefined ? sanitizeCssFilter(body.cssFilter) : current.cssFilter,
       overlays: body.overlays !== undefined ? sanitizeOverlays(body.overlays) : current.overlays,
+      imageUrl: body.imageUrl !== undefined ? sanitizeLensImage(body.imageUrl) : current.imageUrl,
       sortOrder: body.sortOrder ?? current.sortOrder,
       active: body.active ?? current.active,
     };
     const { rows } = await query(
       `UPDATE live_lenses SET label=$2, emoji=$3, description=$4, css_filter=$5, overlays=$6::jsonb,
-         sort_order=$7, active=$8, updated_at=now()
+         image_url=$7, sort_order=$8, active=$9, updated_at=now()
        WHERE id=$1
-       RETURNING id, key, label, emoji, description, css_filter, overlays, sort_order, active`,
-      [current.id, next.label, next.emoji, next.description, next.cssFilter, JSON.stringify(next.overlays), next.sortOrder, next.active],
+       RETURNING id, key, label, emoji, description, css_filter, overlays, image_url, sort_order, active`,
+      [current.id, next.label, next.emoji, next.description, next.cssFilter, JSON.stringify(next.overlays), next.imageUrl, next.sortOrder, next.active],
     );
     const lens = viewLens(rows[0]);
     await auditLens(req, 'lens.update', current.id, current, lens);
@@ -238,7 +251,7 @@ adminRouter.delete(
        FROM live_lenses WHERE id::text = $1 OR key = $1 LIMIT 1`,
       [String(req.params.id)],
     );
-    if (!before.rows[0]) throw new ApiError(404, 'LENS_NOT_FOUND', 'Lens nahi mila.');
+    if (!before.rows[0]) throw new ApiError(404, 'LENS_NOT_FOUND', 'Lens not found.');
     const current = viewLens(before.rows[0]);
     await query('DELETE FROM live_lenses WHERE id = $1', [current.id]);
     await auditLens(req, 'lens.delete', current.id, current, null);

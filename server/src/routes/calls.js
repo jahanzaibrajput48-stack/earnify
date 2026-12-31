@@ -7,10 +7,30 @@ import { ApiError, h, normalizeUsername, uuid } from '../utils.js';
 
 const router = Router();
 
+const CALL_WINDOW_MS = 60 * 1000;
+const CALL_MAX_PER_WINDOW = 6;
+const callAttempts = new Map();
+
+function assertCallRate(userId) {
+  const now = Date.now();
+  const recent = (callAttempts.get(userId) || []).filter((ts) => now - ts < CALL_WINDOW_MS);
+  if (recent.length >= CALL_MAX_PER_WINDOW) {
+    throw new ApiError(429, 'CALL_RATE_LIMIT', 'Too many call attempts — wait a minute and try again.');
+  }
+  recent.push(now);
+  callAttempts.set(userId, recent);
+  if (callAttempts.size > 5000) {
+    for (const [key, list] of callAttempts) {
+      if (!list.length || now - list[list.length - 1] > CALL_WINDOW_MS) callAttempts.delete(key);
+    }
+  }
+}
+
 router.post(
   '/calls',
   requireVerified,
   h(async (req, res) => {
+    assertCallRate(req.user.id);
     const body = z
       .object({
         toUsername: z.string().trim().min(1).max(30),
@@ -66,7 +86,7 @@ router.post(
          LIMIT 1`,
         [[req.user.id, partner.id]],
       );
-      if (busyRows[0]) throw new ApiError(409, 'CALL_BUSY', 'Ek call already chal rahi hai.');
+      if (busyRows[0]) throw new ApiError(409, 'CALL_BUSY', 'A call is already in progress.');
 
       const online = isUserOnline(partner.id);
       const callId = uuid();

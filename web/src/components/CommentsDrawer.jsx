@@ -6,6 +6,7 @@ import { useApp } from '../context/AppContext.jsx';
 import { Avatar } from './Avatar.jsx';
 import { EmptyState, Spinner } from './ui.jsx';
 import { timeAgo, formatNumber } from '../lib/format.js';
+import { useBackHandler } from '../lib/backNav.js';
 
 function CommentNode({ comment, onReply, busy }) {
   return (
@@ -107,6 +108,7 @@ export function CommentsDrawer({ post, open, onClose, onCountChange }) {
     () => (replyTo ? `Replying to @${replyTo.author.username}` : null),
     [replyTo],
   );
+  useBackHandler(() => onClose?.(), open);
 
   if (!open) return null;
 

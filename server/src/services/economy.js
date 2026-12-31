@@ -53,6 +53,8 @@ function publicNetworkAds(s) {
           feed: banner(s.adsterra_banner_feed_key, s.adsterra_banner_feed_size, s.adsterra_banner_feed_enabled),
           post: banner(s.adsterra_banner_post_key, s.adsterra_banner_post_size, s.adsterra_banner_post_enabled),
           explore: banner(s.adsterra_banner_explore_key, s.adsterra_banner_explore_size, s.adsterra_banner_explore_enabled),
+          profile: banner(s.adsterra_banner_profile_key, s.adsterra_banner_profile_size, s.adsterra_banner_profile_enabled),
+          messages: banner(s.adsterra_banner_messages_key, s.adsterra_banner_messages_size, s.adsterra_banner_messages_enabled),
         },
         pushUrl: enabled ? String(s.adsterra_inpage_push_url || '') : '',
       },
@@ -66,6 +68,8 @@ function publicNetworkAds(s) {
       feed: String(s.adsense_slot_feed || ''),
       post: String(s.adsense_slot_post || ''),
       explore: String(s.adsense_slot_explore || ''),
+      profile: String(s.adsense_slot_profile || ''),
+      messages: String(s.adsense_slot_messages || ''),
     },
     adsterra: { banners: {}, pushUrl: '' },
   };
@@ -108,17 +112,26 @@ export function platformPublic(s) {
     reelsAdsEnabled: Boolean(s.reels_ads_enabled ?? true),
     adGapEnabled: Boolean(s.ad_gap_enabled ?? true),
     circleAdEnabled: Boolean(s.circle_ad_enabled ?? true),
+    circleAdCooldownMinutes: Number(s.circle_ad_cooldown_minutes ?? 5),
     timerAdsEnabled: Boolean(s.timer_ads_enabled ?? true),
     networkAds: publicNetworkAds(s),
+    admobRewarded: {
+      enabled: s.admob_rewarded_enabled !== false,
+      unitId: String(s.admob_rewarded_unit_id || ''),
+      testMode: s.admob_test_mode !== false,
+    },
     withdrawalEnabled: Boolean(s.withdrawal_enabled),
     adultBlockerEnabled: Boolean(s.adult_blocker_enabled),
     adultDetectionEnabled: Boolean(s.adult_detection_enabled ?? true),
     walletAccessMode: accessMode(s.wallet_access_mode),
     liveAccessMode: accessMode(s.live_access_mode),
+    liveCameraEnabled: Boolean(s.live_camera_enabled ?? true),
+    liveMicEnabled: Boolean(s.live_mic_enabled ?? true),
     creatorVerificationMode: accessMode(s.creator_verification_mode),
     uploadAccessMode: accessMode(s.upload_access_mode),
     platformFeePercent: Number(s.platform_fee_percent),
     efyUsdRate: Number(s.efy_usd_rate ?? 0.0125),
+    usdPkrRate: Number(s.usd_pkr_rate ?? 280),
     adInterval: Number(s.ad_interval),
     adTimerSeconds: Number(s.ad_timer_seconds ?? 15),
     dailyPhase2Quota: Number(s.daily_phase2_quota),
@@ -150,6 +163,21 @@ export function platformPublic(s) {
     dailyTipLimitEfy: Number(s.daily_tip_limit_efy ?? 100),
     comingSoonEnabled: Boolean(s.coming_soon_enabled ?? true),
     depositEnabled: Boolean(s.deposit_enabled ?? true),
+    diamondEnabled: Boolean(s.diamond_enabled ?? true),
+    diamondGiftingEnabled: Boolean(s.diamond_gifting_enabled ?? true),
+    diamondConvertEnabled: Boolean(s.diamond_convert_enabled ?? true),
+    diamondConvertRate: Number(s.diamond_convert_rate ?? 100),
+    diamondConvertFeePercent: Number(s.diamond_convert_fee_percent ?? 2),
+    diamondConvertMinEfy: Number(s.diamond_convert_min_efy ?? 100),
+    diamondConvertMaxEfy: Number(s.diamond_convert_max_efy ?? 100000),
+    diamondDepositEnabled: Boolean(s.diamond_deposit_enabled ?? true),
+    diamondWithdrawalEnabled: Boolean(s.diamond_withdrawal_enabled ?? true),
+    diamondWithdrawalMin: Number(s.diamond_withdrawal_min ?? 10),
+    diamondWithdrawalFeePercent: Number(s.diamond_withdrawal_fee_percent ?? 2),
+    diamondPricePkr: Number(s.diamond_price_pkr ?? 2.5),
+    diamondPriceUsd: Number(s.diamond_price_usd ?? 0.02),
+    agencyEnabled: Boolean(s.agency_enabled ?? true),
+    agencyMaxCommissionPercent: Number(s.agency_max_commission_percent ?? 20),
     updatedAt: s.updated_at,
   };
 }
@@ -214,7 +242,7 @@ export async function assertWalletUnlocked(userId) {
 }
 
 export async function getWalletForUpdate(client, userId) {  const { rows } = await client.query(
-    'SELECT user_id, address, balance FROM wallets WHERE user_id = $1 FOR UPDATE',
+    'SELECT user_id, address, balance, balance_diamond FROM wallets WHERE user_id = $1 FOR UPDATE',
     [userId],
   );
   if (!rows[0]) throw new ApiError(404, 'WALLET_MISSING', 'Wallet not found. Complete OTP verification first.');
@@ -224,10 +252,17 @@ export async function getWalletForUpdate(client, userId) {  const { rows } = awa
 export async function getWallet(client, userId) {
   const runner = client || { query };
   const { rows } = await runner.query(
-    'SELECT user_id, address, balance, created_at FROM wallets WHERE user_id = $1',
+    'SELECT user_id, address, balance, balance_diamond, created_at FROM wallets WHERE user_id = $1',
     [userId],
   );
   return rows[0] || null;
+}
+
+function balanceColumn(currency) {
+  if (currency !== 'efy' && currency !== 'diamond') {
+    throw new ApiError(400, 'INVALID_CURRENCY', 'Currency must be golden EFY or diamond EFY.');
+  }
+  return currency === 'diamond' ? 'balance_diamond' : 'balance';
 }
 
 export async function creditWallet(client, {
@@ -235,6 +270,7 @@ export async function creditWallet(client, {
   amount,
   fee = 0,
   type,
+  currency = 'efy',
   status = 'completed',
   counterpartyId = null,
   counterpartyLabel = null,
@@ -245,14 +281,15 @@ export async function creditWallet(client, {
 }) {
   const value = roundMoney(amount);
   if (value.lte(0)) throw new ApiError(400, 'INVALID_AMOUNT', 'Amount must be greater than zero.');
+  const column = balanceColumn(currency);
   const wallet = await getWalletForUpdate(client, userId);
-  const balance = dec(wallet.balance).plus(value);
-  await client.query('UPDATE wallets SET balance = $2 WHERE user_id = $1', [userId, balance.toFixed(8)]);
+  const balance = dec(wallet[column]).plus(value);
+  await client.query(`UPDATE wallets SET ${column} = $2 WHERE user_id = $1`, [userId, balance.toFixed(8)]);
   const { rows } = await client.query(
     `INSERT INTO transactions
-      (id, user_id, type, amount, fee, status, counterparty_id, counterparty_label,
+      (id, user_id, type, amount, fee, currency, status, counterparty_id, counterparty_label,
        reference_type, reference_id, note, meta)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
      RETURNING *`,
     [
       crypto.randomUUID(),
@@ -260,6 +297,7 @@ export async function creditWallet(client, {
       type,
       value.toFixed(8),
       money(fee),
+      currency,
       status,
       counterpartyId,
       counterpartyLabel,
@@ -277,6 +315,7 @@ export async function debitWallet(client, {
   amount,
   fee = 0,
   type,
+  currency = 'efy',
   status = 'completed',
   counterpartyId = null,
   counterpartyLabel = null,
@@ -287,15 +326,22 @@ export async function debitWallet(client, {
 }) {
   const value = roundMoney(amount);
   if (value.lte(0)) throw new ApiError(400, 'INVALID_AMOUNT', 'Amount must be greater than zero.');
+  const column = balanceColumn(currency);
   const wallet = await getWalletForUpdate(client, userId);
-  const balance = dec(wallet.balance).minus(value);
-  if (balance.lt(0)) throw new ApiError(400, 'INSUFFICIENT_BALANCE', 'Not enough EFY in your wallet.');
-  await client.query('UPDATE wallets SET balance = $2 WHERE user_id = $1', [userId, balance.toFixed(8)]);
+  const balance = dec(wallet[column]).minus(value);
+  if (balance.lt(0)) {
+    throw new ApiError(
+      400,
+      'INSUFFICIENT_BALANCE',
+      currency === 'diamond' ? 'Not enough Diamond EFY in your wallet.' : 'Not enough EFY in your wallet.',
+    );
+  }
+  await client.query(`UPDATE wallets SET ${column} = $2 WHERE user_id = $1`, [userId, balance.toFixed(8)]);
   const { rows } = await client.query(
     `INSERT INTO transactions
-      (id, user_id, type, amount, fee, status, counterparty_id, counterparty_label,
+      (id, user_id, type, amount, fee, currency, status, counterparty_id, counterparty_label,
        reference_type, reference_id, note, meta)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
      RETURNING *`,
     [
       crypto.randomUUID(),
@@ -303,6 +349,7 @@ export async function debitWallet(client, {
       type,
       value.toFixed(8),
       money(fee),
+      currency,
       status,
       counterpartyId,
       counterpartyLabel,
@@ -357,6 +404,7 @@ export function formatTx(row) {
     type: row.type,
     amount: row.amount,
     fee: row.fee,
+    currency: row.currency || 'efy',
     status: row.status,
     counterpartyId: row.counterparty_id,
     counterpartyLabel: row.counterparty_label,

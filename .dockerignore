@@ -1,0 +1,16 @@
+.git
+**/node_modules
+server/.env
+server/firebase-service-account.json
+server/backups
+server/uploads
+server/.pglite
+web/dist
+releases
+phone-server
+apk
+mobile
+postgres
+logs
+content
+*.log

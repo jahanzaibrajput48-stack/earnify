@@ -1,12 +1,14 @@
 import { createPortal } from 'react-dom';
 import { Download, Gauge, Volume2, X } from 'lucide-react';
 import { cx } from '../lib/format.js';
+import { useBackHandler } from '../lib/backNav.js';
 
 const SPEEDS = [0.5, 1, 1.5, 2];
 
 export function ReelSettingsSheet({
   post, open, onClose, speed, onSpeed, volume, onVolume, muted, downloading, progress, onDownload,
 }) {
+  useBackHandler(() => onClose?.(), open);
   if (!open) return null;
   return createPortal(
     <>

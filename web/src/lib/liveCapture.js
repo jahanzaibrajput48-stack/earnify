@@ -62,6 +62,27 @@ function facingOf(stream, fallback) {
   return fallback;
 }
 
+export const WALLPAPERS = [
+  { key: 'midnight', label: 'Midnight', emoji: '🌌' },
+  { key: 'sunset', label: 'Sunset', emoji: '🌅' },
+  { key: 'ocean', label: 'Ocean', emoji: '🌊' },
+  { key: 'aurora', label: 'Aurora', emoji: '🌠' },
+  { key: 'rose', label: 'Rose', emoji: '🌹' },
+  { key: 'forest', label: 'Forest', emoji: '🌲' },
+  { key: 'gold', label: 'Gold', emoji: '✨' },
+  { key: 'neon', label: 'Neon', emoji: '💜' },
+];
+
+export const DEFAULT_WALLPAPER = 'midnight';
+
+export async function openMicStream() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone is not available in this browser.');
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    video: false,
+  });
+}
+
 export async function openCameraStream(wanted, aspect = '9:16') {
   // Capture at up to 1080p@30 so the live quality selector can really deliver
   // 1080p when upload allows and auto-downscale when it does not.
@@ -124,12 +145,124 @@ function roundRectPath(ctx, x, y, w, h, r) {
 
 const DEFAULT_LENS = { cssFilter: 'none', overlays: {} };
 
+const WALLPAPER_PALETTES = {
+  midnight: ['#0b1220', '#1e293b', '#3b2f8f'],
+  sunset: ['#4a1020', '#c2410c', '#f59e0b'],
+  ocean: ['#052e3f', '#0e7490', '#38bdf8'],
+  aurora: ['#04221a', '#0f766e', '#8b5cf6'],
+  rose: ['#3f0a1d', '#be123c', '#fb7185'],
+  forest: ['#0a2412', '#166534', '#a3e635'],
+  gold: ['#2c1604', '#b45309', '#fcd34d'],
+  neon: ['#160f33', '#7c3aed', '#06b6d4'],
+};
+
+const imageCache = new Map();
+
+function cachedImage(url) {
+  if (!url || typeof Image === 'undefined') return null;
+  let entry = imageCache.get(url);
+  if (!entry) {
+    const img = new Image();
+    entry = { img, ready: false };
+    imageCache.set(url, entry);
+    img.onload = () => { entry.ready = true; };
+    img.onerror = () => { entry.ready = false; };
+    img.src = url;
+  }
+  return entry.ready && entry.img.naturalWidth > 0 ? entry.img : null;
+}
+
+function drawCoverImage(ctx, img, w, h) {
+  const iw = img.naturalWidth || img.width || 0;
+  const ih = img.naturalHeight || img.height || 0;
+  if (!iw || !ih) return false;
+  const scale = Math.max(w / iw, h / ih);
+  const sw = w / scale;
+  const sh = h / scale;
+  ctx.drawImage(img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, w, h);
+  return true;
+}
+
+function wallpaperImageFor(key, wallpapers) {
+  if (!Array.isArray(wallpapers)) return '';
+  const def = wallpapers.find((item) => item && item.key === key);
+  return def?.imageUrl ? String(def.imageUrl) : '';
+}
+
+function drawWallpaper(ctx, w, h, key, time = 0, wallpapers = null) {
+  const customUrl = wallpaperImageFor(key, wallpapers);
+  if (customUrl) {
+    const img = cachedImage(customUrl);
+    if (img) {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.filter = 'none';
+      drawCoverImage(ctx, img, w, h);
+      ctx.restore();
+      const minSide = Math.min(w, h);
+      const shade = ctx.createRadialGradient(w / 2, h / 2, minSide * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.62);
+      shade.addColorStop(0, 'rgba(0,0,0,0)');
+      shade.addColorStop(1, 'rgba(0,0,0,0.35)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, w, h);
+      return;
+    }
+  }
+  const colors = WALLPAPER_PALETTES[key] || WALLPAPER_PALETTES.midnight;
+  const t = time / 1000;
+  const minSide = Math.min(w, h);
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, colors[0]);
+  bg.addColorStop(0.55, colors[1]);
+  bg.addColorStop(1, colors[2]);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+  const blobs = [
+    { x: 0.2 + Math.sin(t * 0.21) * 0.12, y: 0.24 + Math.cos(t * 0.17) * 0.1, r: 0.5, c: colors[2], a: 0.4 },
+    { x: 0.82 + Math.cos(t * 0.19) * 0.1, y: 0.74 + Math.sin(t * 0.23) * 0.1, r: 0.55, c: colors[1], a: 0.5 },
+    { x: 0.5 + Math.sin(t * 0.13 + 1.4) * 0.2, y: 0.5 + Math.cos(t * 0.15 + 0.6) * 0.16, r: 0.36, c: '#ffffff', a: 0.08 },
+  ];
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  blobs.forEach((b) => {
+    const radius = b.r * Math.max(w, h) * 0.7;
+    const g = ctx.createRadialGradient(b.x * w, b.y * h, 0, b.x * w, b.y * h, radius);
+    g.addColorStop(0, hexToRgba(b.c, b.a));
+    g.addColorStop(1, hexToRgba(b.c, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  });
+  ctx.restore();
+  const vignette = ctx.createRadialGradient(w / 2, h / 2, minSide * 0.3, w / 2, h / 2, Math.hypot(w, h) * 0.62);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.45)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, w, h);
+  ctx.save();
+  for (let i = 0; i < 14; i += 1) {
+    const seed = i * 1.618;
+    const px = (Math.sin(seed * 3.1) * 0.5 + 0.5 + Math.sin(t * 0.1 + i) * 0.015) * w;
+    const py = (Math.cos(seed * 2.3) * 0.5 + 0.5 + Math.cos(t * 0.12 + i * 0.7) * 0.02) * h;
+    const pr = (0.004 + (i % 3) * 0.003) * minSide;
+    ctx.globalAlpha = 0.14 + 0.12 * Math.abs(Math.sin(t * 0.5 + i));
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export function createStageRenderer(videoEl, canvasEl, aspect, opts = {}) {
   let [w, h] = resolutionForAspect(aspect, opts.shortSide || 720);
   canvasEl.width = w;
   canvasEl.height = h;
   const ctx = canvasEl.getContext('2d', { alpha: false });
   let lens = opts.lens || DEFAULT_LENS;
+  let cameraOn = opts.cameraOn !== false;
+  let wallpaper = opts.wallpaper || DEFAULT_WALLPAPER;
+  let wallpapers = Array.isArray(opts.wallpapers) ? opts.wallpapers : null;
   let raf = null;
   let live = true;
   let captureStream = null;
@@ -260,8 +393,8 @@ export function createStageRenderer(videoEl, canvasEl, aspect, opts = {}) {
   };
 
   const drawFrame = (time = typeof performance !== 'undefined' ? performance.now() : Date.now()) => {
-    const vw = videoEl?.videoWidth || 0;
-    const vh = videoEl?.videoHeight || 0;
+    const vw = cameraOn ? (videoEl?.videoWidth || 0) : 0;
+    const vh = cameraOn ? (videoEl?.videoHeight || 0) : 0;
     ctx.save();
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -275,8 +408,21 @@ export function createStageRenderer(videoEl, canvasEl, aspect, opts = {}) {
       if (css !== 'none') ctx.filter = css;
       ctx.drawImage(videoEl, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, w, h);
       ctx.filter = 'none';
+    } else if (!cameraOn) {
+      drawWallpaper(ctx, w, h, wallpaper, time, wallpapers);
     }
     drawOverlays(lens?.overlays, time);
+    if (lens?.imageUrl) {
+      const lensImg = cachedImage(String(lens.imageUrl));
+      if (lensImg) {
+        ctx.save();
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.filter = 'none';
+        drawCoverImage(ctx, lensImg, w, h);
+        ctx.restore();
+      }
+    }
     ctx.restore();
   };
 
@@ -285,7 +431,8 @@ export function createStageRenderer(videoEl, canvasEl, aspect, opts = {}) {
     if (!live) return;
     const t = time || (typeof performance !== 'undefined' ? performance.now() : Date.now());
     // 30fps compositor is enough for the 30fps capture track and cuts phone CPU load in half.
-    if (t - lastFrameAt >= 28) {
+    // Voice-only wallpapers animate slower, which keeps low-end phones cool.
+    if (t - lastFrameAt >= (cameraOn ? 28 : 48)) {
       lastFrameAt = t;
       drawFrame(t);
     }
@@ -296,9 +443,23 @@ export function createStageRenderer(videoEl, canvasEl, aspect, opts = {}) {
   return {
     get width() { return w; },
     get height() { return h; },
+    get cameraOn() { return cameraOn; },
+    get wallpaper() { return wallpaper; },
     setLens: (next) => {
       lens = next || DEFAULT_LENS;
       drawFrame();
+    },
+    setCameraOn: (on) => {
+      cameraOn = Boolean(on);
+      drawFrame();
+    },
+    setWallpaper: (key) => {
+      wallpaper = key || DEFAULT_WALLPAPER;
+      if (!cameraOn) drawFrame();
+    },
+    setWallpapers: (list) => {
+      wallpapers = Array.isArray(list) ? list : null;
+      if (!cameraOn) drawFrame();
     },
     setSize: (shortSideOrWidth, height) => {
       const next = height !== undefined ? [shortSideOrWidth, height] : resolutionForAspect(aspect, shortSideOrWidth);
@@ -313,7 +474,7 @@ export function createStageRenderer(videoEl, canvasEl, aspect, opts = {}) {
     },
     stream: () => {
       if (typeof canvasEl.captureStream !== 'function') {
-        throw new Error('Is browser me live camera capture support nahi hai. Studio upload use karein.');
+        throw new Error('Live capture is not supported in this browser. Use Studio upload instead.');
       }
       if (!captureStream) captureStream = canvasEl.captureStream(30);
       return captureStream;
@@ -372,7 +533,7 @@ export function createMicMix(ctx, stream) {
 
 export function createClipRecorder(stream, { bitsPerSecond = 1400000 } = {}) {
   if (!window.MediaRecorder) {
-    throw new Error('Is browser me camera recording support nahi hai. Studio upload use karein.');
+    throw new Error('Recording is not supported in this browser. Use Studio upload instead.');
   }
   const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
     .find((type) => window.MediaRecorder.isTypeSupported?.(type));

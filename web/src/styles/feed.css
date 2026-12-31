@@ -844,6 +844,13 @@
   object-fit: contain;
   -webkit-user-drag: none;
 }
+.sv-stage video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  background: #000;
+  -webkit-user-drag: none;
+}
 .sv-caption {
   position: absolute;
   left: 16px;
@@ -1042,4 +1049,5 @@
 
 .story-composer-preview { position: relative; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #0b0906; }
 .story-composer-preview img { display: block; width: 100%; max-height: 46dvh; object-fit: contain; }
+.story-composer-preview video { display: block; width: 100%; max-height: 46dvh; object-fit: contain; background: #000; }
 .story-composer-change { position: absolute; left: 10px; bottom: 10px; }

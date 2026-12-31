@@ -36,6 +36,8 @@ router.get(
     const types = kind === 'reels' ? ['reel'] : kind === 'posts' ? ['post', 'live'] : ['reel', 'post', 'live'];
     const page = clampInt(req.query.page, 1, 500, 1);
     const limit = clampInt(req.query.limit, 1, 20, 6);
+    const rawSeed = String(req.query.seed || '').trim();
+    const seed = /^[a-zA-Z0-9_-]{1,64}$/.test(rawSeed) ? rawSeed : null;
     const allowAdult = await viewerAdultVisibility(req.user);
     let { items, hasMore } = await listPosts({
       viewerId: req.user.id,
@@ -46,8 +48,10 @@ router.get(
       offset: (page - 1) * limit,
       order: tab === 'following' ? 'recent' : 'foryou',
       types,
+      seed,
     });
     if (page === 1 && tab === 'foryou') {
+      // Only fresh official announcements ride the top; older official posts compete normally.
       const official = await listPosts({
         viewerId: req.user.id,
         allowAdult,
@@ -57,8 +61,12 @@ router.get(
         types,
         excludeSeenBy: req.user.id,
       });
-      const seen = new Set(official.items.map((post) => post.id));
-      items = [...official.items, ...items.filter((post) => !seen.has(post.id))];
+      const cutoff = Date.now() - 48 * 3600 * 1000;
+      const seen = new Set(items.map((post) => post.id));
+      const fresh = official.items
+        .filter((post) => !seen.has(post.id) && post.createdAt && new Date(post.createdAt).getTime() >= cutoff)
+        .slice(0, 1);
+      if (fresh.length) items = items.length ? [items[0], ...fresh, ...items.slice(1)] : fresh;
     }
     if (tab === 'foryou') {
       // Active paid boosts: where the boosted author's older content would rank,
@@ -94,6 +102,7 @@ router.get(
         }
       }
     }
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ items, page, hasMore, tab, algorithm: tab === 'following' ? 'chronological' : 'engagement' });
   }),
 );
@@ -474,7 +483,7 @@ router.post(
         if (accessMode(platformSettings.live_access_mode) === 'stop') {
           throw new ApiError(403, 'LIVE_PAUSED', 'Live is temporarily paused by the Earnify admin team.');
         }
-        throw new ApiError(403, 'LIVE_REQUIRES_VERIFICATION', 'Go Live sirf verified (monetized) creators ke liye hai.');
+        throw new ApiError(403, 'LIVE_REQUIRES_VERIFICATION', 'Go Live is only available to verified (monetized) creators.');
       }
     } else {
       const uploadMode = accessMode(platformSettings.upload_access_mode);
@@ -491,7 +500,7 @@ router.post(
           [req.user.id],
         );
         if (Number(todayRows[0]?.c || 0) >= dailyLimit) {
-          throw new ApiError(403, 'DAILY_UPLOAD_LIMIT', `Aaj ke ${dailyLimit} uploads poore ho gaye. Kal dobara try karein — Live abhi bhi available hai.`);
+          throw new ApiError(403, 'DAILY_UPLOAD_LIMIT', `Today's ${dailyLimit} uploads are used up. Try again tomorrow — Live is still available.`);
         }
       }
     }
@@ -735,9 +744,10 @@ router.get(
 );
 
 async function toggleEngagement(req, res, kind) {
-  const { rows: postRows } = await query("SELECT id FROM posts WHERE id = $1 AND status = 'published'", [
-    req.params.id,
-  ]);
+  const { rows: postRows } = await query(
+    "SELECT id, user_id FROM posts WHERE id = $1 AND status = 'published'",
+    [req.params.id],
+  );
   if (!postRows[0]) throw new ApiError(404, 'POST_NOT_FOUND', 'Post not found.');
   const { rows: existing } = await query(
     'SELECT id FROM post_engagements WHERE post_id = $1 AND user_id = $2 AND kind = $3',
@@ -756,7 +766,11 @@ async function toggleEngagement(req, res, kind) {
   }
   if (kind === 'like' && active) {
     try {
-      await recordDailyTask({ query }, req.user.id, 'like', req.params.id);
+      const settings = await getPlatformSettings();
+      const selfAction = postRows[0].user_id === req.user.id;
+      if (!selfAction || settings.fake_gate_enabled === false) {
+        await recordDailyTask({ query }, req.user.id, 'like', req.params.id);
+      }
     } catch (error) {
       console.warn('[daily-tasks] like:', error.message);
     }
@@ -856,7 +870,11 @@ router.post(
       req.params.id,
     ]);
     try {
-      await recordDailyTask({ query }, req.user.id, 'comment', id);
+      const settings = await getPlatformSettings();
+      const selfComment = postRows[0].user_id === req.user.id;
+      if (!selfComment || settings.fake_gate_enabled === false) {
+        await recordDailyTask({ query }, req.user.id, 'comment', id);
+      }
     } catch (error) {
       console.warn('[daily-tasks] comment:', error.message);
     }

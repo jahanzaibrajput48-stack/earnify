@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Activity, ArrowDownCircle, ArrowUpCircle, BadgeCheck, Ban, Banknote, Check, Clock, DollarSign, Eye, EyeOff, Film,
-  Flame, Gauge, Gift, GitBranch, KeyRound, LayoutDashboard, LineChart, Lock, Megaphone, MousePointerClick, Pause,
+  Activity, ArrowDownCircle, ArrowUpCircle, BadgeCheck, Ban, Banknote, Building2, Check, Clock, DollarSign, Eye, EyeOff, Film,
+  Flame, Gauge, Gem, Gift, GitBranch, KeyRound, LayoutDashboard, LineChart, Lock, Megaphone, MousePointerClick, Pause,
   Pencil, Play, Plus, Radio, RefreshCw, Rocket, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles,
   Square, Target, Trash2, TrendingUp, Unlock, Upload, UserPlus, Users, Wallet,
 } from 'lucide-react';
@@ -10,16 +10,63 @@ import { api, qs, buildWsUrl } from '../lib/api.js';
 import { useApp } from '../context/AppContext.jsx';
 import { Avatar } from '../components/Avatar.jsx';
 import { CoinMark } from '../components/Coin.jsx';
+import { AdminLiveControls } from '../components/AdminLiveControls.jsx';
+import { AdminDiamondControls } from '../components/AdminDiamondControls.jsx';
 import {
   Badge, EmptyState, Modal, NotAllowed, Skeleton, Spinner, Toggle,
 } from '../components/ui.jsx';
 import { cx, formatDateTime, formatEfy, formatNumber, formatPct, shortId, timeAgo, truncate } from '../lib/format.js';
 
+const FX_DEFAULT_EFY_USD = 0.0001;
+const FX_DEFAULT_USD_PKR = 280;
+
+function fxRates(source) {
+  const usd = Number(source?.efyUsdRate);
+  const pkr = Number(source?.usdPkrRate);
+  return {
+    efyUsdRate: Number.isFinite(usd) && usd > 0 ? usd : FX_DEFAULT_EFY_USD,
+    usdPkrRate: Number.isFinite(pkr) && pkr > 0 ? pkr : FX_DEFAULT_USD_PKR,
+  };
+}
+
+function fxNumber(value) {
+  const abs = Math.abs(value);
+  if (!Number.isFinite(value) || abs === 0) return '0.00';
+  let max = 2;
+  if (abs < 0.01) max = 8;
+  else if (abs < 1) max = 4;
+  return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: max });
+}
+
+function fiatText(efy, source) {
+  const { efyUsdRate, usdPkrRate } = fxRates(source);
+  const usd = (Number(efy) || 0) * efyUsdRate;
+  return `≈ $${fxNumber(usd)} · Rs ${fxNumber(usd * usdPkrRate)}`;
+}
+
+function Fiat({ efy, rates = null, block = false }) {
+  const { platform } = useApp();
+  return (
+    <span
+      className="muted"
+      style={{
+        display: block ? 'block' : 'inline',
+        fontSize: block ? '0.86em' : '0.9em',
+        fontWeight: 500,
+        whiteSpace: 'nowrap',
+        marginLeft: block ? 0 : 6,
+      }}
+    >
+      {fiatText(efy, rates || platform)}
+    </span>
+  );
+}
+
 const ALGO_KEYS = [
   'algoLikeWeight', 'algoCommentWeight', 'algoRepostWeight', 'algoShareWeight', 'algoSaveWeight', 'algoViewWeight',
   'algoFreshnessHours', 'algoVelocityWeight', 'algoVelocityCap',
   'algoColdBoost', 'algoColdHours', 'algoColdViews',
-  'algoFollowBoost', 'algoTasteBoost', 'algoHashtagBoost', 'algoSeenPenalty', 'algoRandomMin', 'algoRandomMax',
+  'algoFollowBoost', 'algoTasteBoost', 'algoHashtagBoost', 'algoSeenPenalty', 'algoRandomMin', 'algoRandomMax', 'algoVipBoost',
 ];
 
 const ALGO_DEFAULTS = {
@@ -41,6 +88,7 @@ const ALGO_DEFAULTS = {
   algoSeenPenalty: 0.3,
   algoRandomMin: 0.85,
   algoRandomMax: 1.15,
+  algoVipBoost: 4,
 };
 
 const ALGO_GROUPS = [
@@ -66,6 +114,7 @@ const ALGO_GROUPS = [
       { key: 'algoColdBoost', label: 'Cold-start boost', min: 0, max: 10000, step: 10 },
       { key: 'algoColdHours', label: 'Cold-start window (hours)', min: 1, max: 720, step: 1 },
       { key: 'algoColdViews', label: 'Cold-start max views', min: 0, max: 1000000000, step: 10 },
+      { key: 'algoVipBoost', label: 'VIP creator boost', min: 1, max: 100, step: 0.5 },
     ],
   },
   {
@@ -86,6 +135,10 @@ const ADSTERRA_BANNER_SIZES = ['300x250', '320x50', '728x90', '160x600', '468x60
 
 const BOOST_SCALAR_KEYS = ['boostEnabled', 'boostAdMinutes', 'boostCooldownMinutes', 'boostPerFeed'];
 
+function CoinTabIcon() {
+  return <CoinMark size={14} />;
+}
+
 const BOOST_DEFAULTS = {
   boostEnabled: true,
   boostAdMinutes: 15,
@@ -99,15 +152,17 @@ const BOOST_DEFAULTS = {
 };
 
 const CONTROL_KEYS = [
-  'phase1Enabled', 'phase2Enabled', 'continuousAdsEnabled', 'reelsAdsEnabled', 'adGapEnabled', 'circleAdEnabled', 'timerAdsEnabled', 'withdrawalEnabled',
+  'phase1Enabled', 'phase2Enabled', 'continuousAdsEnabled', 'reelsAdsEnabled', 'adGapEnabled', 'circleAdEnabled', 'circleAdCooldownMinutes', 'timerAdsEnabled', 'withdrawalEnabled',
   'walletAccessMode', 'liveAccessMode', 'creatorVerificationMode', 'uploadAccessMode',
   'comingSoonEnabled', 'depositEnabled',
-  'networkAdsEnabled', 'adsenseClient', 'adsenseSlotFeed', 'adsenseSlotPost', 'adsenseSlotExplore',
+  'networkAdsEnabled', 'adsenseClient', 'adsenseSlotFeed', 'adsenseSlotPost', 'adsenseSlotExplore', 'adsenseSlotProfile', 'adsenseSlotMessages',
   'adsProvider', 'adsterraFeedKey', 'adsterraFeedSize', 'adsterraPostKey', 'adsterraPostSize',
-  'adsterraExploreKey', 'adsterraExploreSize',
-  'adsterraFeedEnabled', 'adsterraPostEnabled', 'adsterraExploreEnabled', 'adsterraPushCode',
+  'adsterraExploreKey', 'adsterraExploreSize', 'adsterraProfileKey', 'adsterraProfileSize', 'adsterraMessagesKey', 'adsterraMessagesSize',
+  'adsterraFeedEnabled', 'adsterraPostEnabled', 'adsterraExploreEnabled', 'adsterraProfileEnabled', 'adsterraMessagesEnabled', 'adsterraPushCode',
+  'admobRewardedEnabled', 'admobRewardedUnitId', 'admobTestMode',
+  'fakeGateEnabled', 'adGraceSeconds', 'admobMinWatchSeconds',
   'adultBlockerEnabled', 'adultDetectionEnabled', 'suspensionMaxDays',
-  'platformFeePercent', 'efyUsdRate', 'adInterval', 'adTimerSeconds', 'dailyPhase2Quota',
+  'platformFeePercent', 'efyUsdRate', 'usdPkrRate', 'adInterval', 'adTimerSeconds', 'dailyPhase2Quota',
   'marketOpenEnabled', 'marketOpenTime', 'marketCloseTime',
   'withdrawalMinEfy', 'creatorMinViews', 'creatorMinLikes', 'creatorMinFollowers', 'creatorMinReferrals',
   'walletUnlockHours', 'walletMinUploads', 'walletMinReferrals', 'walletMinEfy',
@@ -117,6 +172,7 @@ const CONTROL_KEYS = [
   'streakTaskLikeEnabled', 'streakTaskCommentEnabled', 'streakTaskFollowEnabled', 'streakAdRequired',
   'streakTaskLikeXp', 'streakTaskCommentXp', 'streakTaskFollowXp', 'streakClaimXp',
   'welcomeBonusEfy', 'referralNewUserBonusEfy', 'dailyBonusLadder', 'creatorEarningsEnabled', 'creatorCpmEfy',
+  'agencyEnabled', 'agencyMaxCommissionPercent',
   ...ALGO_KEYS,
   ...BOOST_SCALAR_KEYS,
   'boostCoinOptions',
@@ -124,7 +180,7 @@ const CONTROL_KEYS = [
 
 const NUMERIC_KEYS = [
   'suspensionMaxDays',
-  'adInterval', 'adTimerSeconds', 'dailyPhase2Quota', 'withdrawalMinEfy', 'creatorMinViews', 'creatorMinLikes',
+  'adInterval', 'adTimerSeconds', 'adGraceSeconds', 'admobMinWatchSeconds', 'dailyPhase2Quota', 'circleAdCooldownMinutes', 'withdrawalMinEfy', 'creatorMinViews', 'creatorMinLikes',
   'creatorMinFollowers', 'creatorMinReferrals', 'walletUnlockHours', 'walletMinUploads',
   'walletMinReferrals', 'walletMinEfy',
   'uploadDailyRequests', 'uploadDailyFiles', 'uploadDailyMb',
@@ -132,6 +188,7 @@ const NUMERIC_KEYS = [
   'dailyTipLimitEfy',
   'streakTaskLikeXp', 'streakTaskCommentXp', 'streakTaskFollowXp', 'streakClaimXp',
   'welcomeBonusEfy', 'referralNewUserBonusEfy', 'creatorCpmEfy',
+  'agencyMaxCommissionPercent',
   ...ALGO_KEYS,
   'boostAdMinutes', 'boostCooldownMinutes', 'boostPerFeed',
 ];
@@ -165,12 +222,15 @@ const PERM_FOR = {
   reelsAdsEnabled: 'settings:ads',
   adGapEnabled: 'settings:ads',
   circleAdEnabled: 'settings:ads',
+  circleAdCooldownMinutes: 'settings:ads',
   timerAdsEnabled: 'settings:ads',
   networkAdsEnabled: 'settings:ads',
   adsenseClient: 'settings:ads',
   adsenseSlotFeed: 'settings:ads',
   adsenseSlotPost: 'settings:ads',
   adsenseSlotExplore: 'settings:ads',
+  adsenseSlotProfile: 'settings:ads',
+  adsenseSlotMessages: 'settings:ads',
   adsProvider: 'settings:ads',
   adsterraFeedKey: 'settings:ads',
   adsterraFeedSize: 'settings:ads',
@@ -178,10 +238,22 @@ const PERM_FOR = {
   adsterraPostSize: 'settings:ads',
   adsterraExploreKey: 'settings:ads',
   adsterraExploreSize: 'settings:ads',
+  adsterraProfileKey: 'settings:ads',
+  adsterraProfileSize: 'settings:ads',
+  adsterraMessagesKey: 'settings:ads',
+  adsterraMessagesSize: 'settings:ads',
   adsterraFeedEnabled: 'settings:ads',
   adsterraPostEnabled: 'settings:ads',
   adsterraExploreEnabled: 'settings:ads',
+  adsterraProfileEnabled: 'settings:ads',
+  adsterraMessagesEnabled: 'settings:ads',
   adsterraPushCode: 'settings:ads',
+  admobRewardedEnabled: 'settings:ads',
+  admobRewardedUnitId: 'settings:ads',
+  admobTestMode: 'settings:ads',
+  fakeGateEnabled: 'settings:phase',
+  adGraceSeconds: 'settings:ads',
+  admobMinWatchSeconds: 'settings:ads',
   withdrawalEnabled: 'settings:withdrawal',
   walletAccessMode: 'settings:withdrawal',
   liveAccessMode: 'member:manage',
@@ -194,6 +266,7 @@ const PERM_FOR = {
   suspensionMaxDays: 'member:manage',
   platformFeePercent: 'settings:fees',
   efyUsdRate: 'settings:price',
+  usdPkrRate: 'settings:price',
   adInterval: 'settings:ads',
   adTimerSeconds: 'settings:ads',
   dailyPhase2Quota: 'settings:ads',
@@ -230,6 +303,8 @@ const PERM_FOR = {
   dailyBonusLadder: 'settings:phase',
   creatorEarningsEnabled: 'settings:fees',
   creatorCpmEfy: 'settings:fees',
+  agencyEnabled: 'settings:fees',
+  agencyMaxCommissionPercent: 'settings:fees',
   ...Object.fromEntries(ALGO_KEYS.map((key) => [key, 'settings:phase'])),
   ...Object.fromEntries([...BOOST_SCALAR_KEYS, 'boostCoinOptions'].map((key) => [key, 'settings:phase'])),
 };
@@ -353,7 +428,7 @@ function AdminTwoFactorGate({ status, onVerified }) {
   );
 }
 
-export function Admin() {  const { user, can, isAdmin, toast } = useApp();
+export function Admin() {  const { user, can, isAdmin, toast, platform } = useApp();
   const [active, setActive] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [adminGate, setAdminGate] = useState(null);
@@ -361,6 +436,8 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
   const [settings, setSettings] = useState(null);
   const [draft, setDraft] = useState(null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [fakeGate, setFakeGate] = useState(null);
+  const [fakeGateBusy, setFakeGateBusy] = useState(false);
 
   const [adsData, setAdsData] = useState(null);
   const [adStatus, setAdStatus] = useState('all');
@@ -368,8 +445,11 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
   const [adBusy, setAdBusy] = useState('');
   const [adEditor, setAdEditor] = useState(null);
   const [adPreview, setAdPreview] = useState(null);
-  const [adControls, setAdControls] = useState({ adTimerSeconds: '15', adInterval: '1', reelsAdsEnabled: true, adGapEnabled: true, circleAdEnabled: true, timerAdsEnabled: true });
+  const [adControls, setAdControls] = useState({ adTimerSeconds: '15', adInterval: '1', reelsAdsEnabled: true, adGapEnabled: true, circleAdEnabled: true, circleAdCooldownMinutes: '5', timerAdsEnabled: true });
   const [adControlsBusy, setAdControlsBusy] = useState(false);
+  const [coinAds, setCoinAds] = useState([]);
+  const [coinRewardDraft, setCoinRewardDraft] = useState({});
+  const [coinAdBusy, setCoinAdBusy] = useState('');
 
   const [moderation, setModeration] = useState(null);
   const [modFilter, setModFilter] = useState('all');
@@ -400,6 +480,9 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
   const [commissionDraft, setCommissionDraft] = useState('');
   const [commissionBusy, setCommissionBusy] = useState(false);
 
+  const [agencies, setAgencies] = useState(null);
+  const [agencyBusy, setAgencyBusy] = useState('');
+
   const [creators, setCreators] = useState(null);
   const [creatorFilter, setCreatorFilter] = useState('pending');
   const [creatorReview, setCreatorReview] = useState(null);
@@ -418,6 +501,12 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
   const [prelaunch, setPrelaunch] = useState(null);
   const [prelaunchLoading, setPrelaunchLoading] = useState(false);
 
+  const fxSaved = fxRates(settings || platform);
+  const fxDraft = fxRates({
+    efyUsdRate: Number(draft?.efyUsdRate) > 0 ? draft.efyUsdRate : fxSaved.efyUsdRate,
+    usdPkrRate: Number(draft?.usdPkrRate) > 0 ? draft.usdPkrRate : fxSaved.usdPkrRate,
+  });
+
   const tabs = useMemo(() => [    { key: 'overview', label: 'Overview', icon: LayoutDashboard, show: true },
     {
       key: 'controls',
@@ -425,7 +514,15 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
       icon: SlidersHorizontal,
       show: ['settings:phase', 'settings:continuous', 'settings:withdrawal', 'settings:fees', 'settings:market', 'settings:adult', 'settings:ads'].some(can),
     },
+    { key: 'live', label: 'Live controls', icon: Radio, show: can('settings:phase') },
     { key: 'ads', label: 'Ad manager', icon: Megaphone, show: can('ads:manage') },
+    {
+      key: 'coins',
+      label: 'Coin controls',
+      icon: CoinTabIcon,
+      show: ['settings:price', 'settings:fees', 'settings:phase', 'settings:ads', 'settings:withdrawal'].some(can),
+    },
+    { key: 'diamond', label: 'Diamond EFY', icon: Gem, show: can('settings:withdrawal') || can('settings:fees') },
     { key: 'transactions', label: 'Transactions', icon: Banknote, show: can('settings:withdrawal') },
     { key: 'services', label: 'Services', icon: Wallet, show: can('settings:withdrawal') },
     { key: 'prelaunch', label: 'Pre-launch', icon: Rocket, show: can('member:manage') },
@@ -433,6 +530,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
     { key: 'monitors', label: 'Monitors', icon: Activity, show: can('content:moderate') },
     { key: 'members', label: 'Members', icon: UserPlus, show: can('member:manage') },
     { key: 'referrals', label: 'Referrals', icon: GitBranch, show: can('settings:fees') },
+    { key: 'agencies', label: 'Agencies', icon: Building2, show: can('member:manage') || can('settings:fees') },
     { key: 'boosts', label: 'Boosts', icon: Rocket, show: can('settings:phase') },
     { key: 'creators', label: 'Creator requests', icon: BadgeCheck, show: can('member:manage') },
     { key: 'team', label: 'Staff & audit', icon: Users, show: can('staff:manage') || can('audit:read') },
@@ -466,6 +564,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
       reelsAdsEnabled: source?.reelsAdsEnabled !== false,
       adGapEnabled: source?.adGapEnabled !== false,
       circleAdEnabled: source?.circleAdEnabled !== false,
+      circleAdCooldownMinutes: String(source?.circleAdCooldownMinutes ?? 5),
       timerAdsEnabled: source?.timerAdsEnabled !== false,
     });
   };
@@ -476,8 +575,50 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
       setSettings(data.settings);
       setDraft(draftFromSettings(data.settings));
       syncAdControls(data.settings);
+      setCommissionDraft(String(data.settings?.referralCommissionPercent ?? ''));
     } catch (error) {
       toast(error.message, 'error');
+    }
+  };
+
+  const loadFakeGate = async () => {
+    if (!can('member:manage')) return;
+    setFakeGateBusy(true);
+    try {
+      setFakeGate(await api.get('/admin/fake-gate'));
+    } catch {
+      /* report is optional */
+    } finally {
+      setFakeGateBusy(false);
+    }
+  };
+
+  const loadCoinAds = async () => {
+    if (!can('ads:manage')) {
+      setCoinAds([]);
+      return;
+    }
+    try {
+      const data = await api.get('/admin/ads?status=active');
+      const items = data.items || [];
+      setCoinAds(items);
+      setCoinRewardDraft(Object.fromEntries(items.map((ad) => [ad.id, String(ad.rewardEfy ?? '')])));
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  };
+
+  const saveCoinReward = async (ad) => {
+    setCoinAdBusy(ad.id);
+    try {
+      const data = await api.patch(`/admin/ads/${ad.id}`, { rewardEfy: coinRewardDraft[ad.id] });
+      setCoinAds((current) => current.map((item) => (item.id === ad.id ? data.ad : item)));
+      setCoinRewardDraft((current) => ({ ...current, [ad.id]: String(data.ad.rewardEfy ?? '') }));
+      toast(`“${ad.title}” reward updated to ${formatEfy(data.ad.rewardEfy)} EFY.`, 'success');
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      setCoinAdBusy('');
     }
   };
 
@@ -596,6 +737,29 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
       setCommissionDraft(String(data.commissionPercent));
     } catch (error) {
       toast(error.message, 'error');
+    }
+  };
+
+  const loadAgencies = async () => {
+    try {
+      setAgencies(await api.get('/admin/agencies'));
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  };
+
+  const agencyAction = async (agency, action) => {
+    if (action === 'remove' && !window.confirm(`Delete "${agency.name}"? Agency ke members aur pending requests hata diye jayenge.`)) return;
+    if (action === 'suspend' && !window.confirm(`Suspend "${agency.name}"? Commission aur naye joins tab tak band rahenge.`)) return;
+    setAgencyBusy(String(agency.id));
+    try {
+      await api.patch(`/admin/agencies/${agency.id}`, { action });
+      await loadAgencies();
+      toast(action === 'remove' ? 'Agency deleted.' : action === 'suspend' ? 'Agency suspended.' : 'Agency activated.', 'success');
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      setAgencyBusy('');
     }
   };
 
@@ -774,6 +938,8 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
 
   const submitPaymentReview = async () => {
     if (!paymentReview) return;
+    const isDiamondPayment = paymentReview.payment.currency === 'diamond' || String(paymentReview.payment.type).startsWith('diamond_');
+    const isDepositPayment = paymentReview.payment.type === 'deposit' || paymentReview.payment.type === 'diamond_deposit';
     setPaymentBusy(true);
     try {
       await api.patch(`/admin/payments/${paymentReview.payment.id}`, {
@@ -782,8 +948,8 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
       });
       toast(
         paymentReview.action === 'approve'
-          ? `${paymentReview.payment.type === 'deposit' ? 'Deposit approved and credited.' : 'Withdrawal approved.'}`
-          : `${paymentReview.payment.type === 'deposit' ? 'Deposit request rejected.' : 'Withdrawal rejected — funds refunded to the member.'}`,
+          ? `${isDepositPayment ? `${isDiamondPayment ? 'Diamond recharge' : 'Deposit'} approved and credited.` : `${isDiamondPayment ? 'Diamond withdrawal' : 'Withdrawal'} approved.`}`
+          : `${isDepositPayment ? `${isDiamondPayment ? 'Diamond recharge' : 'Deposit'} request rejected.` : `${isDiamondPayment ? 'Diamond withdrawal' : 'Withdrawal'} rejected — funds refunded to the member.`}`,
         paymentReview.action === 'approve' ? 'success' : 'warning',
       );
       setPaymentReview(null);
@@ -840,8 +1006,11 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
     setLoading(true);
     (async () => {
       if (active === 'overview') await Promise.all([loadOverview(), loadSettings()]);
-      if (active === 'controls') await loadSettings();
+      if (active === 'controls') await Promise.all([loadSettings(), loadFakeGate()]);
+      if (active === 'live') await loadSettings();
       if (active === 'ads') await Promise.all([loadAds(), loadSettings()]);
+      if (active === 'coins') await Promise.all([loadSettings(), loadCoinAds()]);
+      if (active === 'diamond') await loadSettings();
       if (active === 'transactions') await loadPayments();
       if (active === 'services') await loadPaymentServices();
       if (active === 'prelaunch') await loadPrelaunch();
@@ -854,6 +1023,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
       }
       if (active === 'boosts') await loadSettings();
       if (active === 'referrals') await loadReferrals();
+      if (active === 'agencies') await loadAgencies();
       if (active === 'creators') await loadCreators(creatorFilter);
       if (active === 'team') {
         const jobs = [];
@@ -1001,6 +1171,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
         reelsAdsEnabled: Boolean(adControls.reelsAdsEnabled),
         adGapEnabled: Boolean(adControls.adGapEnabled),
         circleAdEnabled: Boolean(adControls.circleAdEnabled),
+        circleAdCooldownMinutes: Number(adControls.circleAdCooldownMinutes),
         timerAdsEnabled: Boolean(adControls.timerAdsEnabled),
       });
       setSettings(data.settings);
@@ -1077,7 +1248,6 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
   const resetBoostDefaults = () => {
     setDraft((current) => ({
       ...current,
-      ...BOOST_DEFAULTS,
       boostCoinOptions: BOOST_DEFAULTS.boostCoinOptions.map((item) => ({ ...item })),
     }));
   };
@@ -1218,7 +1388,9 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
             if (active === 'overview') { loadOverview(); loadSettings(); }
             if (active === 'controls') loadSettings();
+            if (active === 'live') loadSettings();
             if (active === 'ads') loadAds();
+            if (active === 'coins') { loadSettings(); loadCoinAds(); }
             if (active === 'transactions') loadPayments();
             if (active === 'services') loadPaymentServices();
             if (active === 'prelaunch') loadPrelaunch();
@@ -1226,6 +1398,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
             if (active === 'monitors') { loadMonitors(); loadAlerts(); }
             if (active === 'members') { loadMembers(''); if (can('member:manage')) loadLevels(); }
             if (active === 'referrals') loadReferrals();
+            if (active === 'agencies') loadAgencies();
             if (active === 'boosts') loadSettings();
             if (active === 'team') { if (can('staff:manage')) loadTeam(); if (can('audit:read')) loadAudit(1); }
           }}>
@@ -1269,12 +1442,16 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
       {loading && !(
         (active === 'overview' && overview) ||
         (active === 'controls' && settings) ||
+        (active === 'live' && settings) ||
         (active === 'ads' && adsData) ||
+        (active === 'coins' && settings) ||
+        (active === 'diamond' && settings) ||
         (active === 'transactions' && payments) ||
         (active === 'moderation' && moderation) ||
         (active === 'monitors' && monitorState) ||
         (active === 'members' && members) ||
         (active === 'referrals' && referrals) ||
+        (active === 'agencies' && agencies) ||
         (active === 'team' && (staff || audit))
       ) ? (
         <div className="admin-pane">
@@ -1292,7 +1469,29 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
           loading={loading}
           can={can}
           onTab={setActive}
+          rates={fxSaved}
         />
+      )}
+
+      {active === 'live' && (
+        <AdminLiveControls
+          settings={settings}
+          can={can}
+          onSettingsUpdated={(next) => {
+            setSettings(next);
+            setDraft((current) => (current ? {
+              ...current,
+              liveCameraEnabled: next?.liveCameraEnabled !== false,
+              liveMicEnabled: next?.liveMicEnabled !== false,
+              agencyEnabled: next?.agencyEnabled !== false,
+              diamondGiftingEnabled: next?.diamondGiftingEnabled !== false,
+            } : current));
+          }}
+        />
+      )}
+
+      {active === 'diamond' && (
+        <AdminDiamondControls allowed={can('settings:withdrawal') || can('settings:fees')} />
       )}
 
       {active === 'controls' && (
@@ -1492,7 +1691,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                       label="Third-party ads ON"
                     />
                     <p className="field-note">
-                      On: users ki consent ke baad feed, post page aur Explore me ads dikhte hain.
+                      On: users ki consent ke baad feed, post page, Explore, Profile aur Messages me ads dikhte hain.
                       Off: koi third-party script load nahi hota. House sponsored posts alag se chalte rehte hain.
                     </p>
                   </div>
@@ -1516,6 +1715,8 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                           ['Feed banner', 'adsterraFeedKey', 'adsterraFeedSize', 'adsterraFeedEnabled'],
                           ['Post page banner', 'adsterraPostKey', 'adsterraPostSize', 'adsterraPostEnabled'],
                           ['Explore banner', 'adsterraExploreKey', 'adsterraExploreSize', 'adsterraExploreEnabled'],
+                          ['Profile page banner', 'adsterraProfileKey', 'adsterraProfileSize', 'adsterraProfileEnabled'],
+                          ['Messages page banner', 'adsterraMessagesKey', 'adsterraMessagesSize', 'adsterraMessagesEnabled'],
                         ].map(([label, keyField, sizeField, enabledField]) => (
                           <div className="field" key={keyField}>
                             <div className="ad-pref-row">
@@ -1572,7 +1773,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                         </p>
                       </div>
                       <p className="field-note">
-                        Status: {draft.networkAdsEnabled && [draft.adsterraFeedKey, draft.adsterraPostKey, draft.adsterraExploreKey, draft.adsterraPushCode].some((v) => String(v || '').trim()) ? 'configured' : 'off'}.
+                        Status: {draft.networkAdsEnabled && [draft.adsterraFeedKey, draft.adsterraPostKey, draft.adsterraExploreKey, draft.adsterraProfileKey, draft.adsterraMessagesKey, draft.adsterraPushCode].some((v) => String(v || '').trim()) ? 'configured' : 'off'}.
                         {' '}Banner field me sirf key (atOptions key) ya Adsterra ka pura banner code / script URL paste karein — normal aur adult units dono chalte hain
                         {' '}(adult units ka script bicea.org/22/… hota hai). Height/width ke liye neeche wali size select karein.
                         {' '}Popunder / Direct Link is app me OFF hain; Social Bar aur In-Page Push supported hain.
@@ -1625,6 +1826,26 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                             placeholder="1234567890"
                           />
                         </div>
+                        <div className="field">
+                          <label>Profile page ad slot ID</label>
+                          <input
+                            className="input mono"
+                            value={draft.adsenseSlotProfile || ''}
+                            disabled={!can('settings:ads')}
+                            onChange={(e) => setField('adsenseSlotProfile', e.target.value)}
+                            placeholder="1234567890"
+                          />
+                        </div>
+                        <div className="field">
+                          <label>Messages page ad slot ID</label>
+                          <input
+                            className="input mono"
+                            value={draft.adsenseSlotMessages || ''}
+                            disabled={!can('settings:ads')}
+                            onChange={(e) => setField('adsenseSlotMessages', e.target.value)}
+                            placeholder="1234567890"
+                          />
+                        </div>
                       </div>
                       <p className="field-note">
                         User pehle consent bar me &quot;Allow ads&quot; dabata hai tab hi script load hoti hai. Status: {draft.networkAdsEnabled && draft.adsenseClient ? 'configured' : 'off'} · ads.txt: {draft.adsenseClient ? 'live line ready' : 'placeholder'}.
@@ -1640,8 +1861,61 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
               <div className="admin-card">
                 <div className="admin-card-head">
                   <div>
-                    <h3><Gauge size={14} /> Economy & ad cadence</h3>
-                    <p className="sub">Global defaults; users can pace slower, never faster.</p>
+                    <h3><Smartphone size={14} /> AdMob rewarded video (Android app)</h3>
+                    <p className="sub">Google AdMob rewarded video in the APK. Sirf Android app me chalta hai — web par local campaigns chalte hain.</p>
+                  </div>
+                </div>
+                <div className="admin-card-body">
+                  <div className="field">
+                    <Toggle
+                      checked={Boolean(draft.admobRewardedEnabled)}
+                      disabled={!can('settings:ads')}
+                      onChange={(value) => setField('admobRewardedEnabled', value)}
+                      label="AdMob rewarded ads ON"
+                    />
+                    <p className="field-note">
+                      On: APK me reels/circle ad slot par AdMob rewarded video open hota hai; poora video dekhne par hi reward credit hota hai.
+                      Off: APK me bhi local ad campaigns chalte hain (agar available hon).
+                    </p>
+                  </div>
+                  <div className="field" style={{ marginTop: 12 }}>
+                    <label>AdMob rewarded ad unit ID</label>
+                    <input
+                      className="input mono"
+                      value={draft.admobRewardedUnitId || ''}
+                      disabled={!can('settings:ads')}
+                      onChange={(e) => setField('admobRewardedUnitId', e.target.value)}
+                      placeholder="ca-app-pub-1865265343259925/4413917831"
+                    />
+                    <p className="field-note">AdMob console → Apps → Earnify → Ad units → Rewarded video se unit ID copy karein.</p>
+                  </div>
+                  <div className="field" style={{ marginTop: 12 }}>
+                    <Toggle
+                      checked={Boolean(draft.admobTestMode)}
+                      disabled={!can('settings:ads')}
+                      onChange={(value) => setField('admobTestMode', value)}
+                      label="Test mode (Google test ads)"
+                    />
+                    <p className="field-note">
+                      On: har user ko Google ka sample test ad milta hai (koi earning nahi, safe testing). Real AdMob ads aur earning ke liye Test mode OFF karein.
+                    </p>
+                    <p className="field-note">
+                      Agar Test mode OFF par error &quot;Publisher data not found&quot; aaye to AdMob console → Apps → Earnify → Ad units me rewarded unit ID verify karein, account setup / Policy center warnings clear karein (naya unit active hone me 1 ghanta tak lag sakta hai). App automatically local campaign ad par fallback kar deti hai.
+                    </p>
+                  </div>
+
+                  <div className="ad-kpi-bar" style={{ marginTop: 12 }}>
+                    <span className="item">Status <strong>{draft.admobRewardedEnabled && draft.admobRewardedUnitId ? (draft.admobTestMode ? 'Test ads' : 'Live ads') : 'Off'}</strong></span>
+                    <span className="item">Reward <strong className="gold-text">Coin controls → campaign me set karein</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="admin-card">
+                <div className="admin-card-head">
+                  <div>
+                    <h3><Gauge size={14} /> Ad cadence (reels gap & timer)</h3>
+                    <p className="sub">Reels ke beech ads, gap aur timer. Coin price, fees, rewards, circle ad timer aur bonuses ab <strong>Coin controls</strong> tab me hain.</p>
                   </div>
                 </div>
                 <div className="admin-card-body">
@@ -1674,20 +1948,6 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                     />
                   </div>
                   <div className="risk-row" style={{ marginTop: 8 }}>
-                    <span className="icon"><CoinMark size={14} /></span>
-                    <div className="copy">
-                      <strong>Circle ad (coin recharge timer)</strong>
-                      <span>On: Reels page ke coin button par 5-min recharge timer aur tap par rewarded ad chalta hai. Off: circle coin/ad hide ho jata hai — reels gap ads se alag.</span>
-                    </div>
-                    <Toggle
-                      checked={draft.circleAdEnabled !== false}
-                      disabled={!can('settings:ads')}
-                      gold
-                      onChange={(value) => setField('circleAdEnabled', value)}
-                      label="Circle ad"
-                    />
-                  </div>
-                  <div className="risk-row" style={{ marginTop: 8 }}>
                     <span className="icon"><Clock size={14} /></span>
                     <div className="copy">
                       <strong>Timer ads (Watch &amp; Earn · Streak reward · Boost)</strong>
@@ -1700,45 +1960,6 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                       onChange={(value) => setField('timerAdsEnabled', value)}
                       label="Timer ads"
                     />
-                  </div>
-                  <div className="field">
-                    <label>Platform fee split <span className="hint">% of each ad reward</span></label>
-                    <div className="input-affix">
-                      <span className="affix-icon"><DollarSign size={14} /></span>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max="100"
-                        className="input"
-                        value={draft.platformFeePercent ?? ''}
-                        disabled={!can('settings:fees')}
-                        onChange={(e) => setField('platformFeePercent', e.target.value)}
-                      />
-                    </div>
-                    <p className="field-note">Default is 0%. Gross reward = user net + platform fee. Both legs are ledgered.</p>
-                  </div>
-                  <div className="field" style={{ marginTop: 15 }}>
-                    <label>EarnCoin price <span className="hint">USD per 1 EFY</span></label>
-                    <div className="input-affix">
-                      <span className="affix-icon"><CoinMark size={14} /></span>
-                      <input
-                        type="number"
-                        step="0.00000001"
-                        min="0.00000001"
-                        max="10000"
-                        className="input mono"
-                        value={draft.efyUsdRate ?? ''}
-                        disabled={!can('settings:price')}
-                        onChange={(e) => setField('efyUsdRate', e.target.value)}
-                      />
-                    </div>
-                    <p className="field-note">
-                      {Number(draft.efyUsdRate) > 0
-                        ? `1 EFY ≈ $${Number(draft.efyUsdRate).toFixed(4)} · $1 ≈ ${(1 / Number(draft.efyUsdRate)).toFixed(2)} EFY. Shown across the app instantly.`
-                        : 'Set the platform-wide EFY/USD rate. Must be greater than zero.'}
-                    </p>
-                    <p className="field-note">Recommended starting rate: 0.0001 (10,000 EFY = $1) — purani balances ki value same rehti hai.</p>
                   </div>
                   <div className="form-grid" style={{ marginTop: 15 }}>
                     <div className="field">
@@ -1787,38 +2008,8 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                           </button>
                         ))}
                       </div>
-                      <p className="field-note">Har timer/rewarded ad ka watch countdown: Reels gap ad, Circle ad, Watch &amp; Earn, Streak reward ad aur Boost ad. Circle coin ka 5-min recharge timer is se alag hai.</p>
+                      <p className="field-note">Har timer/rewarded ad ka watch countdown: Reels gap ad, Circle ad, Watch &amp; Earn, Streak reward ad aur Boost ad. Circle coin ka recharge timer <strong>Coin controls</strong> tab se set hota hai.</p>
                     </div>
-                  </div>
-                  <div className="field" style={{ marginTop: 15 }}>
-                    <label>Daily rewarded quota</label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="500"
-                      className="input"
-                      value={draft.dailyPhase2Quota ?? ''}
-                      disabled={!can('settings:ads')}
-                      onChange={(e) => setField('dailyPhase2Quota', e.target.value)}
-                    />
-                    <p className="field-note">Rewarded drops per user per day. 0 pauses rewards while keeping normal reels.</p>
-                  </div>
-                  <div className="field" style={{ marginTop: 15 }}>
-                    <label>Withdrawal minimum <span className="hint">EFY</span></label>
-                    <div className="input-affix">
-                      <span className="affix-icon"><ArrowUpCircle size={14} /></span>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        max="1000000"
-                        className="input mono"
-                        value={draft.withdrawalMinEfy ?? ''}
-                        disabled={!can('settings:withdrawal')}
-                        onChange={(e) => setField('withdrawalMinEfy', e.target.value)}
-                      />
-                    </div>
-                    <p className="field-note">Withdrawals stay locked below this amount — enforced at the API, and shown as the lock on every wallet.</p>
                   </div>
                 </div>
               </div>
@@ -1902,107 +2093,41 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
               <div className="admin-card">
                 <div className="admin-card-head">
                   <div>
-                    <h3><Gift size={14} /> Signup, referral &amp; creator rewards</h3>
-                    <p className="sub">10,000 EFY = $1. Naye account ko sirf signup bonus milta hai; baqi rewards admin yahan se control karta hai.</p>
+                    <h3><Building2 size={14} /> Live Agency program</h3>
+                    <p className="sub">Hosts agencies join karte hain; agency owner un ki live gift &amp; Super Chat income ka ek chhota hissa commission ke taur par kamata hai. Commission seedha owner ke EFY wallet me aata hai.</p>
                   </div>
                   <Toggle
-                    checked={draft.creatorEarningsEnabled !== false}
+                    checked={draft.agencyEnabled !== false}
                     disabled={!can('settings:fees')}
-                    onChange={(value) => setField('creatorEarningsEnabled', value)}
-                    label="Creator earnings"
+                    onChange={(value) => setField('agencyEnabled', value)}
+                    label="Live Agency"
                     gold
                   />
                 </div>
                 <div className="admin-card-body">
                   <div className="form-grid">
                     <div className="field">
-                      <label>Signup bonus <span className="hint">EFY · new verified account</span></label>
+                      <label>Max agency commission <span className="hint">% of host's live share · 0–50</span></label>
                       <div className="input-affix">
-                        <span className="affix-icon"><CoinMark size={14} /></span>
+                        <span className="affix-icon"><Gauge size={14} /></span>
                         <input
                           type="number"
                           min="0"
-                          step="0.01"
-                          max="1000000"
+                          max="50"
+                          step="0.5"
                           className="input mono"
-                          value={draft.welcomeBonusEfy ?? ''}
-                          disabled={!can('settings:phase')}
-                          onChange={(e) => setField('welcomeBonusEfy', e.target.value)}
-                        />
-                      </div>
-                      <p className="field-note">
-                        Default 2,500 EFY = $0.25. Sirf Gmail OTP verify hone par wallet me milta hai.
-                      </p>
-                    </div>
-                    <div className="field">
-                      <label>New-user referral bonus <span className="hint">EFY · invited friend</span></label>
-                      <div className="input-affix">
-                        <span className="affix-icon"><CoinMark size={14} /></span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          max="1000000"
-                          className="input mono"
-                          value={draft.referralNewUserBonusEfy ?? ''}
+                          value={draft.agencyMaxCommissionPercent ?? ''}
                           disabled={!can('settings:fees')}
-                          onChange={(e) => setField('referralNewUserBonusEfy', e.target.value)}
+                          onChange={(e) => setField('agencyMaxCommissionPercent', e.target.value)}
                         />
                       </div>
                       <p className="field-note">
-                        Default 1,000 EFY = $0.10. Referrer ka bonus uske level se milta hai (Members → level editor).
-                      </p>
-                    </div>
-                    <div className="field">
-                      <label>Creator CPM <span className="hint">EFY per 1,000 unique views</span></label>
-                      <div className="input-affix">
-                        <span className="affix-icon"><Eye size={14} /></span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          max="1000000"
-                          className="input mono"
-                          value={draft.creatorCpmEfy ?? ''}
-                          disabled={!can('settings:fees')}
-                          onChange={(e) => setField('creatorCpmEfy', e.target.value)}
-                        />
-                      </div>
-                      <p className="field-note">
-                        Default 1,000 EFY = $0.10 per 1,000 views (1 EFY per unique view). Sirf verified creators, self-view aur live views count nahi hote.
+                        Agency owner apna rate 0 se is cap tak set kar sakta hai; cap se upar wala rate effective nahi hota. Default 20%.
                       </p>
                     </div>
                   </div>
-                  <div className="field" style={{ marginTop: 15 }}>
-                    <label>Daily streak ladder <span className="hint">EFY · Day 1 → Day 7 (max repeats)</span></label>
-                    <div className="form-grid" style={{ gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 8 }}>
-                      {(draft.dailyBonusLadder || []).map((amount, index) => (
-                        <div className="field" key={`ladder-day-${index}`}>
-                          <label style={{ fontSize: 11 }}>Day {index + 1}</label>
-                          <input
-                            type="number"
-                            min="0.01"
-                            step="0.01"
-                            max="100000"
-                            className="input mono"
-                            value={amount ?? ''}
-                            disabled={!can('settings:phase')}
-                            onChange={(e) => setDraft((current) => ({
-                              ...current,
-                              dailyBonusLadder: (current.dailyBonusLadder || []).map((value, i) => (
-                                i === index ? e.target.value : value
-                              )),
-                            }))}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                    <p className="field-note">
-                      Default [100, 150, 200, 250, 300, 400, 500] EFY = $0.01 → $0.05 per day. Saat tareekhein zaroori hain; Day 7 ke baad wahi max amount repeat hota hai.
-                    </p>
-                  </div>
-                  <p className="field-note">
-                    Creator earnings model: YouTube mid-roll ki tarah video ke beech ad server abhi nahi hai, is liye verified unique views par CPM credit hota hai. Har nayi unique view par creator ke wallet me transaction aata hai; khud ki view, ad reel aur live view exclude hain.
+                  <p className="field-note" style={{ marginTop: 12 }}>
+                    Commission sirf host ki net live income (platform fee ke baad) se katta hai — live gifts aur Super Chat dono par. Toggle off karne par naye joins, invites aur commission ruk jate hain.
                   </p>
                 </div>
               </div>
@@ -2077,6 +2202,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                           onChange={(e) => setField('walletMinEfy', e.target.value)}
                         />
                       </div>
+                      <p className="field-note">Current: {formatEfy(draft.walletMinEfy ?? 0)} EFY <Fiat efy={draft.walletMinEfy ?? 0} rates={fxDraft} />.</p>
                     </div>
                   </div>
                   <p className="field-note">
@@ -2217,35 +2343,572 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
             <div className="admin-card">
               <div className="admin-card-head">
                 <div>
-                  <h3><CoinMark size={14} /> Daily chat tip limit</h3>
-                  <p className="sub">Ek user ek UTC din me har chat me milakar max kitni EFY tip bhej sakta hai. 0 ka matlab tipping band.</p>
+                  <h3><SlidersHorizontal size={14} /> Feed algorithm (For You)</h3>
+                  <p className="sub">Home aur Reels feed ki ranking. Save ke baad agli refresh par apply hota hai — server restart ki zaroorat nahi.</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={!can('settings:phase')}
+                  onClick={() => setDraft((current) => ({ ...current, ...ALGO_DEFAULTS }))}
+                >
+                  <RefreshCw size={12} /> Reset to defaults
+                </button>
+              </div>
+              <div className="admin-card-body">
+                {ALGO_GROUPS.map((group) => (
+                  <div key={group.title} style={{ marginBottom: 14 }}>
+                    <p className="field-note" style={{ marginTop: 0 }}><strong>{group.title}</strong> — {group.note}</p>
+                    <div className="form-grid">
+                      {group.fields.map((f) => (
+                        <div className="field" key={f.key}>
+                          <label>{f.label}</label>
+                          <input
+                            type="number"
+                            className="input mono"
+                            min={f.min}
+                            max={f.max}
+                            step={f.step}
+                            value={draft[f.key] ?? ''}
+                            disabled={!can('settings:phase')}
+                            onChange={(e) => setField(f.key, e.target.value)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <p className="field-note">
+                  Score = (likes×W + comments×W + reposts×W + saves×W + shares×W + ln(1+views)×W) × freshness decay + view velocity + cold-start boost,
+                  phir × follow / taste / hashtag / seen / exploration factors. Admin audit log me har save record hoti hai.
+                </p>
+              </div>
+            </div>
+
+            <div className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h3><ShieldAlert size={14} /> Fake gate (anti-fraud protection)</h3>
+                  <p className="sub">Server-side anti-cheat: fast ad claims, self-like/comment task farming, display view/click inflation, Gmail alias duplicate accounts aur fake referral bonuses block karta hai.</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={loadFakeGate}
+                  disabled={fakeGateBusy || !can('member:manage')}
+                >
+                  {fakeGateBusy ? <><Spinner /> Loading…</> : <><RefreshCw size={12} /> Refresh report</>}
+                </button>
+              </div>
+              <div className="admin-card-body">
+                <div className="field">
+                  <Toggle
+                    checked={draft.fakeGateEnabled !== false}
+                    disabled={!can('settings:phase')}
+                    gold
+                    onChange={(value) => setField('fakeGateEnabled', value)}
+                    label="Fake gate ON"
+                  />
+                  <p className="field-note">
+                    On: ad reward ke liye server par asli elapsed time check hota hai (client timer fake karne se reward nahi milta), apni post like/comment se streak task complete nahi hota, display ad views/clicks per user per day sirf ek baar ginte hain, Gmail dots/+alias duplicate signup block hote hain, aur same email/mobile se self-referral bonus nahi milta. Off sirf debugging ke liye.
+                  </p>
+                </div>
+                <div className="form-grid" style={{ marginTop: 12 }}>
+                  <div className="field">
+                    <label>Ad claim grace window (seconds)</label>
+                    <input
+                      type="number"
+                      className="input mono"
+                      min={0}
+                      max={30}
+                      step={1}
+                      value={draft.adGraceSeconds ?? 2}
+                      disabled={!can('settings:ads')}
+                      onChange={(e) => setField('adGraceSeconds', e.target.value)}
+                    />
+                    <p className="field-note">Client timer aur server elapsed time ka allowed farq (0–30s). Isse tez claim (fake) reject hota hai.</p>
+                  </div>
+                  <div className="field">
+                    <label>AdMob minimum watch (seconds)</label>
+                    <input
+                      type="number"
+                      className="input mono"
+                      min={0}
+                      max={180}
+                      step={1}
+                      value={draft.admobMinWatchSeconds ?? 5}
+                      disabled={!can('settings:ads')}
+                      onChange={(e) => setField('admobMinWatchSeconds', e.target.value)}
+                    />
+                    <p className="field-note">AdMob rewarded video ke liye server minimum elapsed time (0–180s).</p>
+                  </div>
+                </div>
+                <div className="ad-kpi-bar" style={{ marginTop: 12 }}>
+                  <span className="item">Status <strong>{settings.fakeGateEnabled !== false ? 'ON' : 'OFF'}</strong></span>
+                  <span className="item">Grace <strong>{Number(settings.adGraceSeconds ?? 2)}s</strong></span>
+                  <span className="item">AdMob min <strong>{Number(settings.admobMinWatchSeconds ?? 5)}s</strong></span>
+                  {fakeGate && (
+                    <>
+                      <span className="item">Shared-IP clusters <strong>{fakeGate.sharedIps?.length || 0}</strong></span>
+                      <span className="item">Suspicious referrals <strong>{fakeGate.suspiciousReferrals?.length || 0}</strong></span>
+                      <span className="item">Fast claims <strong>{fakeGate.fastClaims?.length || 0}</strong></span>
+                    </>
+                  )}
+                </div>
+                {fakeGate && (
+                  <div style={{ marginTop: 14, display: 'grid', gap: 12 }}>
+                    <div>
+                      <p className="field-note" style={{ marginTop: 0 }}><strong>Shared signup IPs</strong> — ek hi IP par multiple accounts (same ghar/CGNAT ho sakta hai; referral ke saath suspicious).</p>
+                      {fakeGate.sharedIps?.length ? (
+                        <div className="table-wrap" style={{ border: 0 }}>
+                          <table className="data-table compact">
+                            <thead><tr><th>IP</th><th>Accounts</th><th>Usernames</th></tr></thead>
+                            <tbody>
+                              {fakeGate.sharedIps.map((row) => (
+                                <tr key={row.ip}>
+                                  <td className="mono">{row.ip}</td>
+                                  <td>{row.accounts}</td>
+                                  <td>{(row.usernames || []).map((name) => `@${name}`).join(', ')}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <p className="field-note">Koi shared-IP cluster nahi mila (naye signups se data aana shuru hoga).</p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="field-note" style={{ marginTop: 0 }}><strong>Suspicious referrals</strong> — referrer aur referred ka signup IP ya mobile same.</p>
+                      {fakeGate.suspiciousReferrals?.length ? (
+                        <div className="table-wrap" style={{ border: 0 }}>
+                          <table className="data-table compact">
+                            <thead><tr><th>Referrer</th><th>Referred</th><th>Match</th><th>Status</th><th>When</th></tr></thead>
+                            <tbody>
+                              {fakeGate.suspiciousReferrals.map((row) => (
+                                <tr key={row.id}>
+                                  <td>@{row.referrerUsername}</td>
+                                  <td>@{row.referredUsername}</td>
+                                  <td>{[row.sameIp ? 'IP' : null, row.sameMobile ? 'Mobile' : null].filter(Boolean).join(' + ')}</td>
+                                  <td>{row.status}</td>
+                                  <td>{timeAgo(row.createdAt)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <p className="field-note">Koi suspicious referral nahi mila.</p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="field-note" style={{ marginTop: 0 }}><strong>Fast ad claims</strong> — 3 second se kam time me complete hui ad engagements (purane ya bypass attempts).</p>
+                      {fakeGate.fastClaims?.length ? (
+                        <div className="table-wrap" style={{ border: 0 }}>
+                          <table className="data-table compact">
+                            <thead><tr><th>User</th><th>Ad</th><th>Seconds</th><th>When</th></tr></thead>
+                            <tbody>
+                              {fakeGate.fastClaims.map((row) => (
+                                <tr key={row.id}>
+                                  <td>@{row.username}</td>
+                                  <td>{row.adTitle}</td>
+                                  <td>{row.seconds}s</td>
+                                  <td>{timeAgo(row.completedAt)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <p className="field-note">Koi fast claim nahi mila.</p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="admin-card">
+              <div className="admin-card-body" style={{ padding: 13 }}>
+                <div className="kpi-inline">
+                  <div className="item"><span>Phase 1</span><strong>{draft.phase1Enabled ? 'ON' : 'OFF'}</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>Phase 2</span><strong>{draft.phase2Enabled ? 'ON' : 'OFF'}</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>Continuous</span><strong>{draft.continuousAdsEnabled ? 'ON' : 'OFF'}</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>Reels ads</span><strong>{draft.reelsAdsEnabled !== false ? 'ON' : 'OFF'}</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>Ad gap</span><strong>{draft.adGapEnabled !== false ? 'ON' : 'OFF'}</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>Circle ad</span><strong>{draft.circleAdEnabled !== false ? 'ON' : 'OFF'}</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>Withdrawals</span><strong>{draft.withdrawalEnabled ? 'ON' : 'OFF'}</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>Fee</span><strong>{Number(draft.platformFeePercent || 0).toFixed(2)}%</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>1 EFY</span><strong>${fxDraft.efyUsdRate.toFixed(4)} · Rs {fxNumber(fxDraft.efyUsdRate * fxDraft.usdPkrRate)}</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>1 USD</span><strong>Rs {fxNumber(fxDraft.usdPkrRate)}</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>Quota</span><strong>{draft.dailyPhase2Quota}/day</strong></div>
+                  <span className="sep" />
+                  <div className="item"><span>Min withdraw</span><strong>{formatEfy(draft.withdrawalMinEfy ?? 0)} <Fiat efy={draft.withdrawalMinEfy ?? 0} rates={fxDraft} /></strong></div>
+                  {settings.updatedAt && (
+                    <>
+                      <span className="sep" />
+                      <div className="item"><span>Last change</span><strong>{timeAgo(settings.updatedAt)}</strong></div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {dirtyKeys.length > 0 && (
+              <div className="admin-save-bar">
+                <span className="msg"><ShieldAlert size={14} /> <strong>{dirtyKeys.length}</strong> unsaved control{dirtyKeys.length > 1 ? 's' : ''}. Every save writes to the audit log.</span>
+                <div className="actions">
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDraft(draftFromSettings(settings))} disabled={savingSettings}>
+                    Discard
+                  </button>
+                  <button type="button" className="btn btn-gold btn-sm" onClick={saveSettings} disabled={savingSettings}>
+                    {savingSettings ? <><Spinner /> Saving…</> : <><Check size={13} /> Save controls</>}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : <ControlsSkeleton />
+      )}
+
+      {active === 'coins' && (
+        settings ? (
+          <div className="admin-pane">
+            <div className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h3><CoinMark size={14} /> Coin price &amp; fees</h3>
+                  <p className="sub">EFY ki value, platform fee aur withdrawal minimum — poori app me yehi rates aur limits lagti hain.</p>
                 </div>
               </div>
               <div className="admin-card-body">
                 <div className="form-grid">
                   <div className="field">
-                    <label>Daily tip limit <span className="hint">EFY per user</span></label>
+                    <label>EarnCoin price <span className="hint">USD per 1 EFY</span></label>
                     <div className="input-affix">
                       <span className="affix-icon"><CoinMark size={14} /></span>
                       <input
                         type="number"
-                        min="0"
-                        max="1000000"
-                        step="1"
+                        step="0.00000001"
+                        min="0.00000001"
+                        max="10000"
                         className="input mono"
-                        value={draft.dailyTipLimitEfy ?? ''}
-                        disabled={!can('settings:phase')}
-                        onChange={(e) => setField('dailyTipLimitEfy', e.target.value)}
+                        value={draft.efyUsdRate ?? ''}
+                        disabled={!can('settings:price')}
+                        onChange={(e) => setField('efyUsdRate', e.target.value)}
                       />
                     </div>
-                    <p className="field-note">Chat tips aur paid EFY requests dono count hote hain. Default 100 EFY. UTC midnight par reset hota hai.</p>
+                    <p className="field-note">
+                      {Number(draft.efyUsdRate) > 0
+                        ? `1 EFY ${fiatText(1, fxDraft)} · $1 ≈ ${(1 / Number(draft.efyUsdRate)).toFixed(2)} EFY · 10,000 EFY ${fiatText(10000, fxDraft)}. Shown across the app instantly.`
+                        : 'Set the platform-wide EFY/USD rate. Must be greater than zero.'}
+                    </p>
+                    <p className="field-note">Recommended starting rate: 0.0001 (10,000 EFY = $1).</p>
+                  </div>
+                  <div className="field">
+                    <label>USD → PKR rate <span className="hint">PKR per 1 USD</span></label>
+                    <div className="input-affix">
+                      <span className="affix-icon"><Banknote size={14} /></span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="1"
+                        max="10000"
+                        className="input mono"
+                        value={draft.usdPkrRate ?? ''}
+                        disabled={!can('settings:price')}
+                        onChange={(e) => setField('usdPkrRate', e.target.value)}
+                      />
+                    </div>
+                    <p className="field-note">
+                      {Number(draft.usdPkrRate) > 0
+                        ? `$1 ≈ Rs ${fxNumber(Number(draft.usdPkrRate))} · 1 EFY ${fiatText(1, fxDraft)} · 10,000 EFY ${fiatText(10000, fxDraft)}. Every PKR conversion in this panel uses this rate.`
+                        : 'Set how many PKR equal 1 USD. Default is 280.'}
+                    </p>
+                  </div>
+                  <div className="field">
+                    <label>Platform fee split <span className="hint">% of each ad reward</span></label>
+                    <div className="input-affix">
+                      <span className="affix-icon"><DollarSign size={14} /></span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max="100"
+                        className="input"
+                        value={draft.platformFeePercent ?? ''}
+                        disabled={!can('settings:fees')}
+                        onChange={(e) => setField('platformFeePercent', e.target.value)}
+                      />
+                    </div>
+                    <p className="field-note">Default is 0%. Gross reward = user net + platform fee. Both legs are ledgered.</p>
+                  </div>
+                  <div className="field">
+                    <label>Withdrawal minimum <span className="hint">EFY</span></label>
+                    <div className="input-affix">
+                      <span className="affix-icon"><ArrowUpCircle size={14} /></span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max="1000000"
+                        className="input mono"
+                        value={draft.withdrawalMinEfy ?? ''}
+                        disabled={!can('settings:withdrawal')}
+                        onChange={(e) => setField('withdrawalMinEfy', e.target.value)}
+                      />
+                    </div>
+                    <p className="field-note">
+                      Withdrawals stay locked below this amount — enforced at the API, and shown as the lock on every wallet.
+                      {' '}Current: {formatEfy(draft.withdrawalMinEfy ?? 0)} EFY <Fiat efy={draft.withdrawalMinEfy ?? 0} rates={fxDraft} />.
+                    </p>
                   </div>
                 </div>
                 <p className="field-note">
-                  Limit cross hone par tip ya request payment server se reject hota hai (403 “Daily tip limit reached”). Save karte hi apply hota hai — server restart ki zaroorat nahi.
+                  Preview: 1 EFY = ${fxNumber(fxDraft.efyUsdRate)} ≈ Rs {fxNumber(fxDraft.efyUsdRate * fxDraft.usdPkrRate)} · 10,000 EFY = ${fxNumber(10000 * fxDraft.efyUsdRate)} ≈ Rs {fxNumber(10000 * fxDraft.efyUsdRate * fxDraft.usdPkrRate)}. Save karte hi poori app me apply hota hai.
                 </p>
               </div>
             </div>
+
+            <div className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h3><Clock size={14} /> Circle ad (coin recharge timer) &amp; rewarded payouts</h3>
+                  <p className="sub">Reels page ka coin button: recharge hone par ek rewarded ad dekh kar EFY milte hain. Timer, on/off aur per-view reward yahan se control karein.</p>
+                </div>
+                <Toggle
+                  checked={draft.circleAdEnabled !== false}
+                  disabled={!can('settings:ads')}
+                  gold
+                  onChange={(value) => setField('circleAdEnabled', value)}
+                  label="Circle ad"
+                />
+              </div>
+              <div className="admin-card-body">
+                <div className="form-grid">
+                  <div className="field">
+                    <label>Circle ad recharge timer <span className="hint">minutes · 1–1440</span></label>
+                    <div className="input-affix">
+                      <span className="affix-icon"><Clock size={14} /></span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="1440"
+                        step="1"
+                        className="input mono"
+                        value={draft.circleAdCooldownMinutes ?? ''}
+                        disabled={!can('settings:ads')}
+                        onChange={(e) => setField('circleAdCooldownMinutes', e.target.value)}
+                      />
+                    </div>
+                    <div className="segmented gold" style={{ marginTop: 7 }}>
+                      {[1, 3, 5, 10, 15, 30].map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          className={Number(draft.circleAdCooldownMinutes) === value ? 'active' : ''}
+                          disabled={!can('settings:ads')}
+                          onClick={() => setField('circleAdCooldownMinutes', value)}
+                        >
+                          {value}m
+                        </button>
+                      ))}
+                    </div>
+                    <p className="field-note">
+                      Coin button par ad ready hone me itne minutes lagte hain (default 5). Reels page par live countdown yehi value dikhata hai.
+                      {' '}Current: {Number(draft.circleAdCooldownMinutes) > 0 ? `${Math.round(Number(draft.circleAdCooldownMinutes) * 100) / 100} min` : '—'}.
+                    </p>
+                  </div>
+                  <div className="field">
+                    <label>Daily rewarded quota <span className="hint">ads per user per day · 0–500</span></label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="500"
+                      className="input mono"
+                      value={draft.dailyPhase2Quota ?? ''}
+                      disabled={!can('settings:ads')}
+                      onChange={(e) => setField('dailyPhase2Quota', e.target.value)}
+                    />
+                    <p className="field-note">Rewarded drops per user per day (Watch &amp; Earn, circle ad, streak, boost sab milakar). 0 rewards pause kar deta hai while keeping normal reels.</p>
+                  </div>
+                </div>
+                <div className="field" style={{ marginTop: 15 }}>
+                  <div className="row gap-8 wrap" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+                    <label style={{ margin: 0 }}>Rewarded ad payout <span className="hint">EFY per completed view · active campaigns</span></label>
+                    {can('ads:manage') && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActive('ads')}>
+                        <Megaphone size={12} /> Open Ad manager
+                      </button>
+                    )}
+                  </div>
+                  {!can('ads:manage') ? (
+                    <p className="field-note">Campaign reward badalne ke liye ads:manage permission chahiye.</p>
+                  ) : coinAds.length === 0 ? (
+                    <p className="field-note">Abhi koi active ad campaign nahi. Ad manager me campaign active karein, phir us ka reward yahan se badlein.</p>
+                  ) : (
+                    <div className="admin-boost-options" style={{ marginTop: 8 }}>
+                      {coinAds.map((ad) => {
+                        const dirty = String(coinRewardDraft[ad.id] ?? '') !== String(ad.rewardEfy ?? '');
+                        return (
+                          <div className="admin-boost-option" key={`coin-ad-${ad.id}`}>
+                            <div className="field" style={{ minWidth: 0 }}>
+                              <label>{ad.title} <span className="hint">{ad.advertiser} · Phase {ad.phase}</span></label>
+                              <span className="fs-10 muted">{formatNumber(ad.views)} views · spend {formatEfy(ad.spend ?? 0)} EFY</span>
+                            </div>
+                            <div className="field">
+                              <label>Reward <span className="hint">EFY / view</span></label>
+                              <input
+                                type="number"
+                                min="0.01"
+                                max="1000"
+                                step="0.01"
+                                className="input mono"
+                                value={coinRewardDraft[ad.id] ?? ''}
+                                onChange={(e) => setCoinRewardDraft((current) => ({ ...current, [ad.id]: e.target.value }))}
+                              />
+                              <span className="fs-9 muted" style={{ display: 'block', marginTop: 3 }}>{fiatText(coinRewardDraft[ad.id] || 0, fxDraft)}</span>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-gold btn-sm"
+                              disabled={coinAdBusy === ad.id || !dirty}
+                              onClick={() => saveCoinReward(ad)}
+                            >
+                              {coinAdBusy === ad.id ? <Spinner /> : <><Check size={13} /> Save</>}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <p className="field-note">Har rewarded ad dekhne par user ko itne EFY milte hain (campaign-wise — Ads manager me bhi editable). Ad watch countdown (timer) Ad manager → Timer ads me hai.</p>
+                </div>
+              </div>
+            </div>
+
+              <div className="admin-card">
+                <div className="admin-card-head">
+                  <div>
+                    <h3><Gift size={14} /> Signup, referral &amp; creator rewards</h3>
+                    <p className="sub">10,000 EFY = $1 ({fiatText(10000, fxDraft)}). Naye account ko sirf signup bonus milta hai; baqi rewards admin yahan se control karta hai.</p>
+                  </div>
+                  <Toggle
+                    checked={draft.creatorEarningsEnabled !== false}
+                    disabled={!can('settings:fees')}
+                    onChange={(value) => setField('creatorEarningsEnabled', value)}
+                    label="Creator earnings"
+                    gold
+                  />
+                </div>
+                <div className="admin-card-body">
+                  <div className="form-grid">
+                    <div className="field">
+                      <label>Signup bonus <span className="hint">EFY · new verified account</span></label>
+                      <div className="input-affix">
+                        <span className="affix-icon"><CoinMark size={14} /></span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          max="1000000"
+                          className="input mono"
+                          value={draft.welcomeBonusEfy ?? ''}
+                          disabled={!can('settings:phase')}
+                          onChange={(e) => setField('welcomeBonusEfy', e.target.value)}
+                        />
+                      </div>
+                      <p className="field-note">
+                        Default 2,500 EFY = $0.25. Sirf Gmail OTP verify hone par wallet me milta hai.
+                        {' '}Current: {formatEfy(draft.welcomeBonusEfy ?? 0)} EFY <Fiat efy={draft.welcomeBonusEfy ?? 0} rates={fxDraft} />.
+                      </p>
+                    </div>
+                    <div className="field">
+                      <label>New-user referral bonus <span className="hint">EFY · invited friend</span></label>
+                      <div className="input-affix">
+                        <span className="affix-icon"><CoinMark size={14} /></span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          max="1000000"
+                          className="input mono"
+                          value={draft.referralNewUserBonusEfy ?? ''}
+                          disabled={!can('settings:fees')}
+                          onChange={(e) => setField('referralNewUserBonusEfy', e.target.value)}
+                        />
+                      </div>
+                      <p className="field-note">
+                        Default 1,000 EFY = $0.10. Referrer ka bonus uske level se milta hai (Members → level editor).
+                        {' '}Current: {formatEfy(draft.referralNewUserBonusEfy ?? 0)} EFY <Fiat efy={draft.referralNewUserBonusEfy ?? 0} rates={fxDraft} />.
+                      </p>
+                    </div>
+                    <div className="field">
+                      <label>Creator CPM <span className="hint">EFY per 1,000 unique views</span></label>
+                      <div className="input-affix">
+                        <span className="affix-icon"><Eye size={14} /></span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          max="1000000"
+                          className="input mono"
+                          value={draft.creatorCpmEfy ?? ''}
+                          disabled={!can('settings:fees')}
+                          onChange={(e) => setField('creatorCpmEfy', e.target.value)}
+                        />
+                      </div>
+                      <p className="field-note">
+                        Default 1,000 EFY = $0.10 per 1,000 views (1 EFY per unique view). Sirf verified creators, self-view aur live views count nahi hote.
+                        {' '}Current: {formatEfy(draft.creatorCpmEfy ?? 0)} EFY per 1,000 views <Fiat efy={draft.creatorCpmEfy ?? 0} rates={fxDraft} />.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="field" style={{ marginTop: 15 }}>
+                    <label>Daily streak ladder <span className="hint">EFY · Day 1 → Day 7 (max repeats)</span></label>
+                    <div className="form-grid" style={{ gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 8 }}>
+                      {(draft.dailyBonusLadder || []).map((amount, index) => (
+                        <div className="field" key={`ladder-day-${index}`}>
+                          <label style={{ fontSize: 11 }}>Day {index + 1}</label>
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            max="100000"
+                            className="input mono"
+                            value={amount ?? ''}
+                            disabled={!can('settings:phase')}
+                            onChange={(e) => setDraft((current) => ({
+                              ...current,
+                              dailyBonusLadder: (current.dailyBonusLadder || []).map((value, i) => (
+                                i === index ? e.target.value : value
+                              )),
+                            }))}
+                          />
+                          <span className="fs-9 muted" style={{ display: 'block', marginTop: 3 }}>{fiatText(amount || 0, fxDraft)}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="field-note">
+                      Default [100, 150, 200, 250, 300, 400, 500] EFY = $0.01 → $0.05 per day. Saat tareekhein zaroori hain; Day 7 ke baad wahi max amount repeat hota hai.
+                      {' '}Day 7 draft: {formatEfy(draft.dailyBonusLadder?.[6] ?? 0)} EFY <Fiat efy={draft.dailyBonusLadder?.[6] ?? 0} rates={fxDraft} />.
+                    </p>
+                  </div>
+                  <p className="field-note">
+                    Creator earnings model: YouTube mid-roll ki tarah video ke beech ad server abhi nahi hai, is liye verified unique views par CPM credit hota hai. Har nayi unique view par creator ke wallet me transaction aata hai; khud ki view, ad reel aur live view exclude hain.
+                  </p>
+                </div>
+              </div>
 
             <div className="admin-card">
               <div className="admin-card-head">
@@ -2363,91 +3026,183 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
             <div className="admin-card">
               <div className="admin-card-head">
                 <div>
-                  <h3><SlidersHorizontal size={14} /> Feed algorithm (For You)</h3>
-                  <p className="sub">Home aur Reels feed ki ranking. Save ke baad agli refresh par apply hota hai — server restart ki zaroorat nahi.</p>
+                  <h3><CoinMark size={14} /> Daily chat tip limit</h3>
+                  <p className="sub">Ek user ek UTC din me har chat me milakar max kitni EFY tip bhej sakta hai. 0 ka matlab tipping band.</p>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={!can('settings:phase')}
-                  onClick={() => setDraft((current) => ({ ...current, ...ALGO_DEFAULTS }))}
-                >
-                  <RefreshCw size={12} /> Reset to defaults
-                </button>
               </div>
               <div className="admin-card-body">
-                {ALGO_GROUPS.map((group) => (
-                  <div key={group.title} style={{ marginBottom: 14 }}>
-                    <p className="field-note" style={{ marginTop: 0 }}><strong>{group.title}</strong> — {group.note}</p>
-                    <div className="form-grid">
-                      {group.fields.map((f) => (
-                        <div className="field" key={f.key}>
-                          <label>{f.label}</label>
-                          <input
-                            type="number"
-                            className="input mono"
-                            min={f.min}
-                            max={f.max}
-                            step={f.step}
-                            value={draft[f.key] ?? ''}
-                            disabled={!can('settings:phase')}
-                            onChange={(e) => setField(f.key, e.target.value)}
-                          />
-                        </div>
-                      ))}
+                <div className="form-grid">
+                  <div className="field">
+                    <label>Daily tip limit <span className="hint">EFY per user</span></label>
+                    <div className="input-affix">
+                      <span className="affix-icon"><CoinMark size={14} /></span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="1000000"
+                        step="1"
+                        className="input mono"
+                        value={draft.dailyTipLimitEfy ?? ''}
+                        disabled={!can('settings:phase')}
+                        onChange={(e) => setField('dailyTipLimitEfy', e.target.value)}
+                      />
                     </div>
+                    <p className="field-note">Chat tips aur paid EFY requests dono count hote hain. Default 100 EFY. UTC midnight par reset hota hai. Current: {formatEfy(draft.dailyTipLimitEfy ?? 0)} EFY <Fiat efy={draft.dailyTipLimitEfy ?? 0} rates={fxDraft} />.</p>
                   </div>
-                ))}
+                </div>
                 <p className="field-note">
-                  Score = (likes×W + comments×W + reposts×W + saves×W + shares×W + ln(1+views)×W) × freshness decay + view velocity + cold-start boost,
-                  phir × follow / taste / hashtag / seen / exploration factors. Admin audit log me har save record hoti hai.
+                  Limit cross hone par tip ya request payment server se reject hota hai (403 “Daily tip limit reached”). Save karte hi apply hota hai — server restart ki zaroorat nahi.
                 </p>
               </div>
             </div>
 
             <div className="admin-card">
-              <div className="admin-card-body" style={{ padding: 13 }}>
-                <div className="kpi-inline">
-                  <div className="item"><span>Phase 1</span><strong>{draft.phase1Enabled ? 'ON' : 'OFF'}</strong></div>
-                  <span className="sep" />
-                  <div className="item"><span>Phase 2</span><strong>{draft.phase2Enabled ? 'ON' : 'OFF'}</strong></div>
-                  <span className="sep" />
-                  <div className="item"><span>Continuous</span><strong>{draft.continuousAdsEnabled ? 'ON' : 'OFF'}</strong></div>
-                  <span className="sep" />
-                  <div className="item"><span>Reels ads</span><strong>{draft.reelsAdsEnabled !== false ? 'ON' : 'OFF'}</strong></div>
-                  <span className="sep" />
-                  <div className="item"><span>Ad gap</span><strong>{draft.adGapEnabled !== false ? 'ON' : 'OFF'}</strong></div>
-                  <span className="sep" />
-                  <div className="item"><span>Circle ad</span><strong>{draft.circleAdEnabled !== false ? 'ON' : 'OFF'}</strong></div>
-                  <span className="sep" />
-                  <div className="item"><span>Withdrawals</span><strong>{draft.withdrawalEnabled ? 'ON' : 'OFF'}</strong></div>
-                  <span className="sep" />
-                  <div className="item"><span>Fee</span><strong>{Number(draft.platformFeePercent || 0).toFixed(2)}%</strong></div>
-                  <span className="sep" />
-                  <div className="item"><span>1 EFY</span><strong>${Number(draft.efyUsdRate || 0).toFixed(4)}</strong></div>
-                  <span className="sep" />
-                  <div className="item"><span>Quota</span><strong>{draft.dailyPhase2Quota}/day</strong></div>
-                  <span className="sep" />
-                  <div className="item"><span>Min withdraw</span><strong>{formatEfy(draft.withdrawalMinEfy ?? 0)}</strong></div>
-                  {settings.updatedAt && (
-                    <>
-                      <span className="sep" />
-                      <div className="item"><span>Last change</span><strong>{timeAgo(settings.updatedAt)}</strong></div>
-                    </>
-                  )}
+              <div className="admin-card-head">
+                <div>
+                  <h3><GitBranch size={14} /> Referral coins</h3>
+                  <p className="sub">Invited friend ka bonus, referrer commission aur per-level bonuses — referral ke sab coin settings ek jagah.</p>
                 </div>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActive('members')}>
+                  <Users size={12} /> Level editor
+                </button>
+              </div>
+              <div className="admin-card-body">
+                <div className="form-grid">
+                  <div className="field">
+                    <label>New-user referral bonus <span className="hint">EFY · invited friend</span></label>
+                    <div className="input-affix">
+                      <span className="affix-icon"><CoinMark size={14} /></span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        max="1000000"
+                        className="input mono"
+                        value={draft.referralNewUserBonusEfy ?? ''}
+                        disabled={!can('settings:fees')}
+                        onChange={(e) => setField('referralNewUserBonusEfy', e.target.value)}
+                      />
+                    </div>
+                    <p className="field-note">
+                      Default 1,000 EFY = $0.10. Referrer ka bonus uske level se milta hai (Members → level editor).
+                      {' '}Current: {formatEfy(draft.referralNewUserBonusEfy ?? 0)} EFY <Fiat efy={draft.referralNewUserBonusEfy ?? 0} rates={fxDraft} />.
+                    </p>
+                  </div>
+                  <div className="field">
+                    <label>Commission per ad reward <span className="hint">% · referrer takes from earner</span></label>
+                    <div className="row gap-8 wrap">
+                      <div className="input-affix grow">
+                        <span className="affix-icon"><Target size={14} /></span>
+                        <input
+                          className="input mono"
+                          type="number"
+                          step="0.001"
+                          min="0"
+                          max="100"
+                          value={commissionDraft}
+                          disabled={!can('settings:fees')}
+                          onChange={(e) => setCommissionDraft(e.target.value)}
+                        />
+                      </div>
+                      {can('settings:fees') && (
+                        <button type="button" className="btn btn-gold btn-sm" disabled={commissionBusy} onClick={saveCommission}>
+                          {commissionBusy ? <Spinner /> : <><Check size={12} /> Save</>}
+                        </button>
+                      )}
+                    </div>
+                    <p className="field-note">
+                      Example at {commissionDraft || 0}%: a 10.45 EFY ({fiatText(10.45, fxSaved)}) reward gives the earner{' '}
+                      <strong>{(10.45 - (10.45 * Number(commissionDraft || 0)) / 100).toFixed(2)} EFY <Fiat efy={10.45 - (10.45 * Number(commissionDraft || 0)) / 100} rates={fxSaved} /></strong> and the referrer{' '}
+                      <strong>{(10.45 * Number(commissionDraft || 0) / 100).toFixed(2)} EFY <Fiat efy={10.45 * Number(commissionDraft || 0) / 100} rates={fxSaved} /></strong>.
+                    </p>
+                  </div>
+                </div>
+                <p className="field-note">Per-level referral bonuses Members → level editor me hain; referral ledger aur totals Referrals tab me.</p>
+              </div>
+            </div>
+
+            <div className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h3><CoinMark size={14} /> Coin boost options</h3>
+                  <p className="sub">Reel boost ke coin prices — user ko inhi time/price options me se select karna hoga. Boost durations aur gap Boosts tab me hain.</p>
+                </div>
+                <div className="row gap-8">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={!can('settings:phase')}
+                    onClick={resetBoostDefaults}
+                  >
+                    <RefreshCw size={12} /> Reset
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={!can('settings:phase') || boostOptions.length >= 8}
+                    onClick={addBoostOption}
+                  >
+                    <Plus size={12} /> Add option
+                  </button>
+                </div>
+              </div>
+              <div className="admin-card-body">
+                <div className="admin-boost-options">
+                  {boostOptions.map((option, index) => (
+                    <div className="admin-boost-option" key={`boost-option-${index}`}>
+                      <div className="field">
+                        <label>Minutes</label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="10080"
+                          className="input mono"
+                          value={option.minutes ?? ''}
+                          disabled={!can('settings:phase')}
+                          onChange={(e) => updateBoostOption(index, 'minutes', e.target.value)}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Coins <span className="hint">EFY</span></label>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          className="input mono"
+                          value={option.coins ?? ''}
+                          disabled={!can('settings:phase')}
+                          onChange={(e) => updateBoostOption(index, 'coins', e.target.value)}
+                        />
+                        <span className="fs-9 muted" style={{ display: 'block', marginTop: 3 }}>{fiatText(option.coins || 0, fxDraft)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Remove option"
+                        disabled={!can('settings:phase') || boostOptions.length <= 1}
+                        onClick={() => removeBoostOption(index)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <p className="field-note">
+                  1–8 options, har duration unique (1–10080 min). Example: 10 coins = 10 min, 25 coins = 30 min, 45 coins = 60 min.
+                  Server save par validate karta hai; duplicate ya ghalat value par error dikhta hai.
+                </p>
               </div>
             </div>
 
             {dirtyKeys.length > 0 && (
               <div className="admin-save-bar">
-                <span className="msg"><ShieldAlert size={14} /> <strong>{dirtyKeys.length}</strong> unsaved control{dirtyKeys.length > 1 ? 's' : ''}. Every save writes to the audit log.</span>
+                <span className="msg"><ShieldAlert size={14} /> <strong>{dirtyKeys.length}</strong> unsaved coin control{dirtyKeys.length > 1 ? 's' : ''}. Every save writes to the audit log.</span>
                 <div className="actions">
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDraft(draftFromSettings(settings))} disabled={savingSettings}>
                     Discard
                   </button>
                   <button type="button" className="btn btn-gold btn-sm" onClick={saveSettings} disabled={savingSettings}>
-                    {savingSettings ? <><Spinner /> Saving…</> : <><Check size={13} /> Save controls</>}
+                    {savingSettings ? <><Spinner /> Saving…</> : <><Check size={13} /> Save coin controls</>}
                   </button>
                 </div>
               </div>
@@ -2456,10 +3211,10 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
         ) : <ControlsSkeleton />
       )}
 
+
       {active === 'boosts' && (
         settings ? (
           <div className="admin-pane">
-            <div className="admin-grid">
               <div className="admin-card">
                 <div className="admin-card-head">
                   <div>
@@ -2528,78 +3283,10 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                 </div>
               </div>
 
-              <div className="admin-card">
-                <div className="admin-card-head">
-                  <div>
-                    <h3><CoinMark size={14} /> Coin boost options</h3>
-                    <p className="sub">User ko inhi time/price options me se select karna hoga — time barhe to coins barhe.</p>
-                  </div>
-                  <div className="row gap-8">
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      disabled={!can('settings:phase')}
-                      onClick={resetBoostDefaults}
-                    >
-                      <RefreshCw size={12} /> Reset
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      disabled={!can('settings:phase') || boostOptions.length >= 8}
-                      onClick={addBoostOption}
-                    >
-                      <Plus size={12} /> Add option
-                    </button>
-                  </div>
-                </div>
-                <div className="admin-card-body">
-                  <div className="admin-boost-options">
-                    {boostOptions.map((option, index) => (
-                      <div className="admin-boost-option" key={`boost-option-${index}`}>
-                        <div className="field">
-                          <label>Minutes</label>
-                          <input
-                            type="number"
-                            min="1"
-                            max="10080"
-                            className="input mono"
-                            value={option.minutes ?? ''}
-                            disabled={!can('settings:phase')}
-                            onChange={(e) => updateBoostOption(index, 'minutes', e.target.value)}
-                          />
-                        </div>
-                        <div className="field">
-                          <label>Coins <span className="hint">EFY</span></label>
-                          <input
-                            type="number"
-                            min="0.01"
-                            step="0.01"
-                            className="input mono"
-                            value={option.coins ?? ''}
-                            disabled={!can('settings:phase')}
-                            onChange={(e) => updateBoostOption(index, 'coins', e.target.value)}
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          title="Remove option"
-                          disabled={!can('settings:phase') || boostOptions.length <= 1}
-                          onClick={() => removeBoostOption(index)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="field-note">
-                    1–8 options, har duration unique (1–10080 min). Example: 10 coins = 10 min, 25 coins = 30 min, 45 coins = 60 min.
-                    Server save par validate karta hai; duplicate ya ghalat value par error dikhta hai.
-                  </p>
-                </div>
-              </div>
-            </div>
+            <p className="field-note">
+              Coin boost prices (minutes → EFY options) ab <strong>Coin controls</strong> tab me hain.
+              {' '}<button type="button" className="btn btn-ghost btn-sm" onClick={() => setActive('coins')}><CoinMark size={12} /> Open Coin controls</button>
+            </p>
 
             {dirtyKeys.length > 0 && (
               <div className="admin-save-bar">
@@ -2660,7 +3347,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                 <span className="icon"><CoinMark size={14} /></span>
                 <div className="copy">
                   <strong>Circle ad (coin recharge timer)</strong>
-                  <span>On: Reels page ke coin button par 5-min recharge timer aur rewarded ad. Off: circle coin/ad hide. Reels gap ads se alag.</span>
+                  <span>On: Reels page ke coin button par recharge timer aur rewarded ad. Timer aur reward Coin controls tab me hain. Off: circle coin/ad hide. Reels gap ads se alag.</span>
                 </div>
                 <Toggle
                   checked={Boolean(adControls.circleAdEnabled)}
@@ -2705,6 +3392,19 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                     onChange={(e) => setAdControls((c) => ({ ...c, adInterval: e.target.value }))}
                   />
                 </div>
+                <div className="field" style={{ margin: 0, minWidth: 160 }}>
+                  <label>Circle ad timer <span className="hint">minutes · 1–1440</span></label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="1440"
+                    step="1"
+                    className="input mono"
+                    value={adControls.circleAdCooldownMinutes}
+                    disabled={!can('settings:ads')}
+                    onChange={(e) => setAdControls((c) => ({ ...c, circleAdCooldownMinutes: e.target.value }))}
+                  />
+                </div>
                 <button
                   type="button"
                   className="btn btn-gold btn-sm"
@@ -2728,7 +3428,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                 </div>
               </div>
               <p className="field-note" style={{ marginTop: 8 }}>
-                Watch timer {timerLabel(adControls.adTimerSeconds)} — Reels gap ads, Circle ad, Watch &amp; Earn, Streak reward ad aur Boost ad sab par. Reels gap sirf tab chalega jab Reels ads + Reels ad gap dono ON hon; Circle coin ka 5-min recharge timer alag hai.
+                Watch timer {timerLabel(adControls.adTimerSeconds)} — Reels gap ads, Circle ad, Watch &amp; Earn, Streak reward ad aur Boost ad sab par. Reels gap sirf tab chalega jab Reels ads + Reels ad gap dono ON hon; Circle coin ka recharge timer ({Number(adControls.circleAdCooldownMinutes) || 5} min) is se alag hai — detail Coin controls tab me.
               </p>
             </div>
           </div>
@@ -2742,7 +3442,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                 <span className="item">Views <strong>{formatNumber(adsData?.kpis.views ?? 0)}</strong></span>
                 <span className="item">Clicks <strong>{formatNumber(adsData?.kpis.clicks ?? 0)}</strong></span>
                 <span className="item">CTR <strong>{adsData?.kpis.ctr ?? '0.00'}%</strong></span>
-                <span className="item">Spend <strong className="gold-text">{formatEfy(adsData?.kpis.spend ?? 0)}</strong></span>
+                <span className="item">Spend <strong className="gold-text">{formatEfy(adsData?.kpis.spend ?? 0)} <Fiat efy={adsData?.kpis.spend ?? 0} rates={fxSaved} /></strong></span>
               </div>
               <div className="admin-card-head" style={{ borderTop: 0 }}>
                 <div>
@@ -2795,15 +3495,19 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                             </span>
                             <span className="meta">
                               <strong>{ad.title}</strong>
-                              <span>{ad.advertiser} · {slotLabel(ad)}</span>
+                              <span>{ad.advertiser} · {ad.network === 'admob' ? 'AdMob network' : slotLabel(ad)}</span>
                             </span>
                           </div>
                         </td>
                         <td><Badge tone={ad.phase === 1 ? 'rose' : 'gold'}>P{ad.phase}</Badge></td>
-                        <td className="mono gold-text">{formatEfy(ad.rewardEfy)}</td>
+                        <td className="mono gold-text">{formatEfy(ad.rewardEfy)}<Fiat efy={ad.rewardEfy} rates={fxSaved} block /></td>
                         <td className="mono">{formatNumber(ad.views)}</td>
                         <td className="mono">{Number(ad.ctr).toFixed(2)}%</td>
-                        <td className="mono">{formatEfy(ad.spend)} <span className="muted">/ {formatEfy(ad.budgetCap)}</span></td>
+                        <td className="mono">
+                          {formatEfy(ad.spend)} <span className="muted">/ {formatEfy(ad.budgetCap)}</span>
+                          <Fiat efy={ad.spend} rates={fxSaved} block />
+                          <Fiat efy={ad.budgetCap} rates={fxSaved} block />
+                        </td>
                         <td>{statusBadge(ad.status)}</td>
                         <td>
                           <div className="row gap-4">
@@ -2820,9 +3524,11 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                                 <Pause size={13} />
                               </button>
                             )}
-                            <button type="button" className="icon-btn" title="Edit" onClick={() => setAdEditor({ mode: 'edit', ad })}>
-                              <Pencil size={13} />
-                            </button>
+                            {ad.network !== 'admob' && (
+                              <button type="button" className="icon-btn" title="Edit" onClick={() => setAdEditor({ mode: 'edit', ad })}>
+                                <Pencil size={13} />
+                              </button>
+                            )}
                             {ad.status !== 'stopped' && (
                               <button type="button" className="icon-btn danger" title="Stop" disabled={adBusy === ad.id} onClick={() => patchAd(ad, { status: 'stopped' })}>
                                 <Square size={12} />
@@ -2868,8 +3574,8 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                   {!adsData?.items.length && <p className="fs-10 muted">No delivery data yet.</p>}
                 </div>
                 <div className="quote-box" style={{ marginTop: 14 }}>
-                  <div className="quote-row"><span>Active budget</span><strong>{formatEfy(adsData?.kpis.budget ?? 0)} EFY</strong></div>
-                  <div className="quote-row"><span>Deployed</span><strong>{formatEfy(adsData?.kpis.spend ?? 0)} EFY</strong></div>
+                  <div className="quote-row"><span>Active budget</span><strong>{formatEfy(adsData?.kpis.budget ?? 0)} EFY<Fiat efy={adsData?.kpis.budget ?? 0} rates={fxSaved} block /></strong></div>
+                  <div className="quote-row"><span>Deployed</span><strong>{formatEfy(adsData?.kpis.spend ?? 0)} EFY<Fiat efy={adsData?.kpis.spend ?? 0} rates={fxSaved} block /></strong></div>
                   <div className="quote-row total"><span>Avg. CTR</span><strong>{adsData?.kpis.ctr ?? '0.00'}%</strong></div>
                 </div>
                 <p className="field-note" style={{ marginTop: 10 }}>
@@ -3115,6 +3821,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                           value={level.referralBonus}
                           onChange={(e) => editLevel(level.id, 'referralBonus', e.target.value)}
                         />
+                        <span className="fs-9 muted" style={{ display: 'block', marginTop: 3 }}>{fiatText(level.referralBonus || 0, fxSaved)}</span>
                       </td>
                       <td>
                         <input
@@ -3206,7 +3913,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                         >
                           <Avatar name={member.displayName} color="#F43F5E" size="xs" />
                           <span>
-                            <strong className="fs-11">{member.displayName}</strong>
+                            <strong className="fs-11">{member.displayName}{member.isVip && <span className="badge badge-gold no-dot" style={{ marginLeft: 4 }}>VIP</span>}</strong>
                             <span className="fs-9 muted" style={{ display: 'block' }}>@{member.username}{member.code ? ` · #${member.code}` : ''} · {member.email}</span>
                           </span>
                         </span>
@@ -3217,7 +3924,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                           {member.roleLabel}
                         </span>
                       </td>
-                      <td className="mono">{formatEfy(member.balance)}</td>
+                      <td className="mono">{formatEfy(member.balance)}<Fiat efy={member.balance} rates={fxSaved} block /></td>
                       <td className="mono">{formatNumber(member.followers)}</td>
                       <td className="mono fs-10">
                         {member.dailyAdLimit === -1 ? '∞' : member.dailyAdLimit == null ? 'Default' : member.dailyAdLimit}
@@ -3431,9 +4138,9 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                   )}
                 </div>
                 <p className="field-note">
-                  Example at {commissionDraft || 0}%: a 10.45 EFY reward gives the earner{' '}
-                  <strong>{(10.45 - (10.45 * Number(commissionDraft || 0)) / 100).toFixed(2)} EFY</strong> and the referrer{' '}
-                  <strong>{(10.45 * Number(commissionDraft || 0) / 100).toFixed(2)} EFY</strong>.
+                  Example at {commissionDraft || 0}%: a 10.45 EFY ({fiatText(10.45, fxSaved)}) reward gives the earner{' '}
+                  <strong>{(10.45 - (10.45 * Number(commissionDraft || 0)) / 100).toFixed(2)} EFY <Fiat efy={10.45 - (10.45 * Number(commissionDraft || 0)) / 100} rates={fxSaved} /></strong> and the referrer{' '}
+                  <strong>{(10.45 * Number(commissionDraft || 0) / 100).toFixed(2)} EFY <Fiat efy={10.45 * Number(commissionDraft || 0) / 100} rates={fxSaved} /></strong>.
                 </p>
               </div>
             </div>
@@ -3442,8 +4149,8 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
           <div className="admin-kpis">
             {[
               { label: 'Referrals', value: formatNumber(referrals?.totals.referrals ?? 0), icon: UserPlus, foot: `${formatNumber(referrals?.totals.completed ?? 0)} completed` },
-              { label: 'Commission paid', value: `${formatEfy(referrals?.totals.commission ?? 0)} EFY`, icon: GitBranch, foot: 'Lifetime to referrers' },
-              { label: 'Signup bonuses', value: `${formatEfy(referrals?.totals.signupBonus ?? 0)} EFY`, icon: Gift, foot: 'Level-based referral bonuses' },
+              { label: 'Commission paid', value: `${formatEfy(referrals?.totals.commission ?? 0)} EFY`, icon: GitBranch, foot: `Lifetime to referrers · ${fiatText(referrals?.totals.commission ?? 0, fxSaved)}` },
+              { label: 'Signup bonuses', value: `${formatEfy(referrals?.totals.signupBonus ?? 0)} EFY`, icon: Gift, foot: `Level-based referral bonuses · ${fiatText(referrals?.totals.signupBonus ?? 0, fxSaved)}` },
               { label: 'Rate', value: `${referrals?.commissionPercent ?? 0}%`, icon: Target, foot: 'Per ad reward' },
             ].map((card) => {
               const Icon = card.icon;
@@ -3486,10 +4193,15 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                       </td>
                       <td className="fs-10">{row.levelName || '—'}</td>
                       <td className="mono">{row.referrals}</td>
-                      <td className="mono">{formatEfy(row.referredEarnings)} EFY</td>
-                      <td className="mono gold-text">{formatEfy(row.commissionEarned)} EFY</td>
+                      <td className="mono">{formatEfy(row.referredEarnings)} EFY<Fiat efy={row.referredEarnings} rates={fxSaved} block /></td>
+                      <td className="mono gold-text">{formatEfy(row.commissionEarned)} EFY<Fiat efy={row.commissionEarned} rates={fxSaved} block /></td>
                       <td className="mono muted">
-                        {row.completed ? `${formatEfy(Number(row.commissionEarned) / row.completed)} EFY` : '—'}
+                        {row.completed ? (
+                          <>
+                            {formatEfy(Number(row.commissionEarned) / row.completed)} EFY
+                            <Fiat efy={Number(row.commissionEarned) / row.completed} rates={fxSaved} block />
+                          </>
+                        ) : '—'}
                       </td>
                     </tr>
                   ))}
@@ -3522,9 +4234,104 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                     <span className="muted">← {item.earner || 'member'}</span>
                     <span className="fs-9 muted" style={{ display: 'block' }}>{timeAgo(item.createdAt)}</span>
                   </span>
-                  <span className="mono fs-11 gold-text">+{formatEfy(item.amount)} EFY</span>
+                  <span className="mono fs-11 gold-text">+{formatEfy(item.amount)} EFY <Fiat efy={item.amount} rates={fxSaved} /></span>
                 </div>
               )) : <p className="fs-10 muted">No commissions yet. They appear the moment a referred member claims an ad reward.</p>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {active === 'agencies' && (
+        <div className="admin-pane">
+          <div className="admin-kpis">
+            {[
+              { label: 'Agencies', value: formatNumber(agencies?.totals.agencies ?? 0), icon: Building2, foot: `${formatNumber(agencies?.totals.active ?? 0)} active` },
+              { label: 'Agency hosts', value: formatNumber(agencies?.totals.hosts ?? 0), icon: Users, foot: 'Active members' },
+              { label: 'Pending requests', value: formatNumber(agencies?.totals.pending ?? 0), icon: Clock, foot: 'Waiting for owners' },
+              { label: 'Commission paid', value: `${formatEfy(agencies?.totals.commissionTotal ?? 0)} EFY`, icon: Gift, foot: `Lifetime to agency owners · ${fiatText(agencies?.totals.commissionTotal ?? 0, fxSaved)}` },
+            ].map((card) => {
+              const Icon = card.icon;
+              return (
+                <div className="admin-kpi" key={card.label}>
+                  <div className="top">
+                    <span className="label">{card.label}</span>
+                    <span className="icon"><Icon size={13} /></span>
+                  </div>
+                  <div className="value">{card.value}</div>
+                  <div className="foot">{card.foot}</div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="admin-card">
+            <div className="admin-card-head">
+              <div>
+                <h3><Building2 size={14} /> Live agencies</h3>
+                <p className="sub">Suspend an agency to stop new joins/invites and pause its commission. Delete removes the agency and its members; commission already paid stays in wallets.</p>
+              </div>
+            </div>
+            <div className="table-wrap" style={{ border: 0 }}>
+              <table className="data-table compact">
+                <thead>
+                  <tr><th>Agency</th><th>Owner</th><th>Rate</th><th>Join</th><th>Hosts</th><th>Commission</th><th>Status</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                  {agencies?.items.map((agency) => (
+                    <tr key={agency.id}>
+                      <td>
+                        <strong className="fs-11">{agency.name}</strong>
+                        <span className="fs-9 muted" style={{ display: 'block' }}>{agency.description ? truncate(agency.description, 60) : 'No description'}</span>
+                      </td>
+                      <td className="fs-10">
+                        <span className="row gap-7">
+                          <Avatar src={agency.owner.avatarUrl} name={agency.owner.displayName} color={agency.owner.avatarColor || '#8a6a4f'} size="xs" />
+                          <span>
+                            <strong className="fs-11">{agency.owner.displayName}</strong>
+                            <span className="fs-9 muted" style={{ display: 'block' }}>@{agency.owner.username}</span>
+                          </span>
+                        </span>
+                      </td>
+                      <td className="mono">{agency.commissionRate}%</td>
+                      <td className="fs-10">{agency.joinPolicy === 'open' ? 'Open' : 'Approval'}</td>
+                      <td className="mono">
+                        {formatNumber(agency.members)}
+                        {agency.pending ? <span className="fs-9 muted" style={{ display: 'block' }}>{agency.pending} pending</span> : null}
+                      </td>
+                      <td className="mono gold-text">{formatEfy(agency.commissionTotal)} EFY<Fiat efy={agency.commissionTotal} rates={fxSaved} block /></td>
+                      <td>
+                        <Badge tone={agency.status === 'active' ? 'emerald' : 'amber'}>{agency.status === 'active' ? 'Active' : 'Suspended'}</Badge>
+                      </td>
+                      <td>
+                        <div className="row gap-6 wrap">
+                          {agency.status === 'active' ? (
+                            <button type="button" className="btn btn-ghost btn-sm" disabled={agencyBusy === String(agency.id)} onClick={() => agencyAction(agency, 'suspend')}>
+                              <Pause size={12} /> Suspend
+                            </button>
+                          ) : (
+                            <button type="button" className="btn btn-ghost btn-sm" disabled={agencyBusy === String(agency.id)} onClick={() => agencyAction(agency, 'activate')}>
+                              <Play size={12} /> Activate
+                            </button>
+                          )}
+                          <button type="button" className="btn btn-ghost btn-sm" disabled={agencyBusy === String(agency.id)} onClick={() => agencyAction(agency, 'remove')}>
+                            <Trash2 size={12} /> Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {!agencies?.items.length && (
+                    <tr>
+                      <td colSpan={8}>
+                        <EmptyState icon={Building2} title="No agencies yet">
+                          When members create a Live Agency, it appears here with its hosts, commission rate and status.
+                        </EmptyState>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -3536,12 +4343,12 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
             <div className="admin-kpi">
               <div className="top"><span className="label">Pending deposits</span><span className="icon"><ArrowDownCircle size={13} /></span></div>
               <div className="value">{payments ? formatNumber(payments.summary.pendingDeposits.count) : '—'}</div>
-              <div className="foot">{payments ? `${formatEfy(payments.summary.pendingDeposits.total)} EFY awaiting credit` : 'Loading…'}</div>
+              <div className="foot">{payments ? `${formatEfy(payments.summary.pendingDeposits.total)} EFY awaiting credit · ${fiatText(payments.summary.pendingDeposits.total, fxSaved)}` : 'Loading…'}{payments?.summary.pendingDiamondDeposits?.count ? ` · ${formatEfy(payments.summary.pendingDiamondDeposits.total)} Diamond pending` : ''}</div>
             </div>
             <div className="admin-kpi">
               <div className="top"><span className="label">Pending withdrawals</span><span className="icon"><ArrowUpCircle size={13} /></span></div>
               <div className="value">{payments ? formatNumber(payments.summary.pendingWithdrawals.count) : '—'}</div>
-              <div className="foot">{payments ? `${formatEfy(payments.summary.pendingWithdrawals.total)} EFY queued for payout` : 'Loading…'}</div>
+              <div className="foot">{payments ? `${formatEfy(payments.summary.pendingWithdrawals.total)} EFY queued for payout · ${fiatText(payments.summary.pendingWithdrawals.total, fxSaved)}` : 'Loading…'}{payments?.summary.pendingDiamondWithdrawals?.count ? ` · ${formatEfy(payments.summary.pendingDiamondWithdrawals.total)} Diamond pending` : ''}</div>
             </div>
             <div className="admin-kpi">
               <div className="top"><span className="label">Approved today</span><span className="icon"><Check size={13} /></span></div>
@@ -3565,7 +4372,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                   ))}
                 </div>
                 <div className="send-recipient-tabs" style={{ marginBottom: 0 }}>
-                  {[['all', 'All'], ['deposit', 'Deposits'], ['withdrawal', 'Withdrawals']].map(([key, label]) => (
+                  {[['all', 'All'], ['deposit', 'Deposits'], ['withdrawal', 'Withdrawals'], ['diamond', 'Diamond']].map(([key, label]) => (
                     <button key={key} type="button" className={paymentType === key ? 'active' : ''} onClick={() => setPaymentType(key)}>
                       {label}
                     </button>
@@ -3583,7 +4390,14 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                 </thead>
                 <tbody>
                   {payments?.items.map((payment) => {
-                    const isDeposit = payment.type === 'deposit';
+                    const isDeposit = payment.type === 'deposit' || payment.type === 'diamond_deposit';
+                    const isDiamond = payment.currency === 'diamond' || String(payment.type).startsWith('diamond_');
+                    const typeLabel = payment.type === 'diamond_deposit'
+                      ? 'Diamond recharge'
+                      : payment.type === 'diamond_withdrawal'
+                        ? 'Diamond withdrawal'
+                        : isDeposit ? 'Deposit' : 'Withdrawal';
+                    const unit = isDiamond ? 'Diamond EFY' : 'EFY';
                     return (
                       <tr key={payment.id}>
                         <td>
@@ -3591,19 +4405,24 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                             <Avatar src={payment.user.avatarUrl} name={payment.user.displayName} color={payment.user.avatarColor} size="xs" />
                             <span>
                               <strong className="fs-11">{payment.user.displayName}</strong>
-                              <span className="fs-9 muted" style={{ display: 'block' }}>@{payment.user.username} · bal {formatEfy(payment.user.balance)} EFY</span>
+                              <span className="fs-9 muted" style={{ display: 'block' }}>@{payment.user.username} · bal {formatEfy(payment.user.balance)} EFY{isDiamond ? ` · ${formatEfy(payment.user.diamondBalance || 0)} Diamond` : ''} ({fiatText(payment.user.balance, fxSaved)})</span>
                             </span>
                           </span>
                         </td>
                         <td>
                           <span className={cx('badge', isDeposit ? 'badge-blue' : 'badge-gold')}>
                             {isDeposit ? <ArrowDownCircle size={10} /> : <ArrowUpCircle size={10} />}
-                            {isDeposit ? 'Deposit' : 'Withdrawal'}
+                            {typeLabel}
                           </span>
                           <span className="fs-9 muted" style={{ display: 'block', marginTop: 3 }}>
+                            {isDiamond && payment.meta?.packageName ? `${payment.meta.packageName} · ` : ''}
                             {paymentMethodLabel(payment.meta)} · {shortId(payment.id)}
                           </span>
-                          {isDeposit
+                          {isDiamond && payment.meta?.price != null ? (
+                            <span className="fs-9 muted" style={{ display: 'block' }}>
+                              Package price: {payment.meta.priceCurrency === 'usd' ? '$' : 'Rs '}{formatNumber(payment.meta.price)}
+                            </span>
+                          ) : isDeposit
                             ? (payment.meta?.senderAccount || payment.meta?.reference) && (
                               <span className="fs-9 muted" style={{ display: 'block' }}>
                                 {[payment.meta?.senderAccount, payment.meta?.reference].filter(Boolean).join(' · ')}
@@ -3615,7 +4434,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                               </span>
                             )}
                         </td>
-                        <td className="mono">{formatEfy(payment.amount)} EFY</td>
+                        <td className="mono">{formatEfy(payment.amount)} {unit}{!isDiamond && <Fiat efy={payment.amount} rates={fxSaved} block />}</td>
                         <td className="muted fs-10">{formatDateTime(payment.createdAt)}</td>
                         <td>
                           <span className={`badge ${payment.status === 'completed' ? 'badge-emerald' : payment.status === 'rejected' ? 'badge-red' : 'badge-amber'}`}>
@@ -3659,13 +4478,13 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
             title={paymentReview?.action === 'approve' ? 'Approve payment request' : 'Reject payment request'}
             subtitle={
               paymentReview
-                ? paymentReview.payment.type === 'deposit'
+                ? (paymentReview.payment.type === 'deposit' || paymentReview.payment.type === 'diamond_deposit')
                   ? paymentReview.action === 'approve'
-                    ? 'Approving credits the member wallet immediately.'
-                    : 'The deposit request closes without crediting the wallet.'
+                    ? `Approving credits the member ${String(paymentReview.payment.type).startsWith('diamond_') ? 'Diamond ' : ''}wallet immediately.`
+                    : `The ${String(paymentReview.payment.type).startsWith('diamond_') ? 'Diamond recharge' : 'deposit'} request closes without crediting the wallet.`
                   : paymentReview.action === 'approve'
                     ? 'Approving marks the payout as completed.'
-                    : 'Rejecting refunds the full amount to the member wallet.'
+                    : `Rejecting refunds the full amount to the member ${String(paymentReview.payment.type).startsWith('diamond_') ? 'Diamond ' : ''}wallet.`
                 : ''
             }
             footer={
@@ -3686,7 +4505,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
               <div className="col gap-12">
                 <div className="quote-box">
                   <div className="quote-row"><span>Member</span><strong>@{paymentReview.payment.user.username}</strong></div>
-                  <div className="quote-row"><span>Type</span><strong>{paymentReview.payment.type === 'deposit' ? 'Deposit' : 'Withdrawal'}</strong></div>
+                  <div className="quote-row"><span>Type</span><strong>{paymentReview.payment.type === 'diamond_deposit' ? 'Diamond recharge' : paymentReview.payment.type === 'diamond_withdrawal' ? 'Diamond withdrawal' : (paymentReview.payment.type === 'deposit' ? 'Deposit' : 'Withdrawal')}</strong></div>
                   <div className="quote-row"><span>Service</span><strong>{paymentMethodLabel(paymentReview.payment.meta)}</strong></div>
                   {paymentReview.payment.meta?.serviceAccountNumber && (
                     <div className="quote-row">
@@ -3697,7 +4516,16 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                       </strong>
                     </div>
                   )}
-                  {paymentReview.payment.type === 'deposit' ? (
+                  {paymentReview.payment.meta?.packageName && (
+                    <div className="quote-row">
+                      <span>Diamond package</span>
+                      <strong>
+                        {paymentReview.payment.meta.packageName} · {formatEfy(paymentReview.payment.meta.totalDiamonds || paymentReview.payment.amount)} Diamond EFY
+                        {paymentReview.payment.meta.price != null ? ` · ${paymentReview.payment.meta.priceCurrency === 'usd' ? '$' : 'Rs '}${formatNumber(paymentReview.payment.meta.price)}` : ''}
+                      </strong>
+                    </div>
+                  )}
+                  {(paymentReview.payment.type === 'deposit' || paymentReview.payment.type === 'diamond_deposit') ? (
                     <>
                       {paymentReview.payment.meta?.senderAccount && (
                         <div className="quote-row"><span>Sender account</span><strong>{paymentReview.payment.meta.senderAccount}</strong></div>
@@ -3714,10 +4542,29 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                       {paymentReview.payment.meta?.payoutAccount && (
                         <div className="quote-row"><span>Payout account</span><strong>{paymentReview.payment.meta.payoutAccount}</strong></div>
                       )}
+                      {paymentReview.payment.type === 'diamond_withdrawal' && paymentReview.payment.meta?.payoutPkr != null && (
+                        <>
+                          <div className="quote-row">
+                            <span>Diamond price</span>
+                            <strong>Rs {Number(paymentReview.payment.meta.pricePkr || 0).toFixed(2)} · ${Number(paymentReview.payment.meta.priceUsd || 0).toFixed(2)} / Diamond</strong>
+                          </div>
+                          <div className="quote-row">
+                            <span>Estimated payout</span>
+                            <strong>Rs {Number(paymentReview.payment.meta.payoutPkr || 0).toFixed(2)} · ${Number(paymentReview.payment.meta.payoutUsd || 0).toFixed(2)}</strong>
+                          </div>
+                        </>
+                      )}
                     </>
                   )}
-                  <div className="quote-row"><span>Wallet balance</span><strong>{formatEfy(paymentReview.payment.user.balance)} EFY</strong></div>
-                  <div className="quote-row total"><span>Amount</span><strong>{formatEfy(paymentReview.payment.amount)} EFY</strong></div>
+                  {String(paymentReview.payment.type).startsWith('diamond_') ? (
+                    <>
+                      <div className="quote-row"><span>Diamond balance</span><strong>{formatEfy(paymentReview.payment.user.diamondBalance || 0)} Diamond EFY</strong></div>
+                      <div className="quote-row"><span>Gold EFY balance</span><strong>{formatEfy(paymentReview.payment.user.balance)} EFY</strong></div>
+                    </>
+                  ) : (
+                    <div className="quote-row"><span>Wallet balance</span><strong>{formatEfy(paymentReview.payment.user.balance)} EFY<Fiat efy={paymentReview.payment.user.balance} rates={fxSaved} block /></strong></div>
+                  )}
+                  <div className="quote-row total"><span>Amount</span><strong>{formatEfy(paymentReview.payment.amount)} {String(paymentReview.payment.type).startsWith('diamond_') ? 'Diamond EFY' : 'EFY'}{!String(paymentReview.payment.type).startsWith('diamond_') && <Fiat efy={paymentReview.payment.amount} rates={fxSaved} block />}</strong></div>
                 </div>
                 <div className="field">
                   <label>Review note <span className="hint">optional · stored on the ledger</span></label>
@@ -3730,7 +4577,7 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
                   />
                 </div>
                 <p className="fs-9 muted" style={{ lineHeight: 1.6 }}>
-                  Every decision is written to the audit log. Approved deposits are credited instantly; rejected withdrawals create a withdrawal_refund ledger entry.
+                  Every decision is written to the audit log. Approved deposits are credited instantly; rejected withdrawals create a refund ledger entry (EFY or Diamond EFY, matching the request currency).
                 </p>
               </div>
             )}
@@ -4290,12 +5137,14 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
         onClose={() => setAdEditor(null)}
         onSaved={() => { setAdEditor(null); loadAds(); }}
         toast={toast}
+        rates={fxSaved}
       />
 
       <AdPreviewModal
         ad={adPreview}
         timerSeconds={Number(settings?.adTimerSeconds) || 15}
         onClose={() => setAdPreview(null)}
+        rates={fxSaved}
       />
 
       <Modal
@@ -4500,12 +5349,13 @@ export function Admin() {  const { user, can, isAdmin, toast } = useApp();
         canManage={can('member:manage')}
         canWithdraw={can('settings:withdrawal')}
         currentUserId={user.id}
+        rates={fxSaved}
       />
     </div>
   );
 }
 
-function OverviewPane({ overview, settings, loading, can, onTab }) {
+function OverviewPane({ overview, settings, loading, can, onTab, rates = null }) {
   if (!overview) {
     return (
       <div className="admin-pane">
@@ -4514,16 +5364,17 @@ function OverviewPane({ overview, settings, loading, can, onTab }) {
       </div>
     );
   }
+  const fx = rates || settings;
   const k = overview.kpis;
   const cards = [
     { label: 'Members', value: formatNumber(k.users), icon: Users, foot: `${formatNumber(k.posts)} published posts` },
     { label: 'Active ads', value: formatNumber(k.activeAds), icon: Megaphone, foot: `${formatNumber(k.adViews)} views · ${k.ctr}% CTR` },
-    { label: 'Rewards today', value: `${formatEfy(k.efyDistributedToday)} EFY`, icon: CoinMark, foot: `${formatNumber(k.adsCompletedToday)} ad completions` },
-    { label: 'Platform revenue', value: `${formatEfy(k.platformRevenueToday)} EFY`, icon: Banknote, foot: 'Fees collected today' },
-    { label: 'Ad spend', value: `${formatEfy(k.adSpend)} EFY`, icon: Target, foot: `${formatNumber(k.adClicks)} tracked clicks` },
-    { label: 'Withdrawals', value: formatNumber(k.pendingWithdrawals), icon: Wallet, foot: `${formatEfy(k.pendingWithdrawalTotal)} EFY pending` },
+    { label: 'Rewards today', value: `${formatEfy(k.efyDistributedToday)} EFY`, icon: CoinMark, foot: `${formatNumber(k.adsCompletedToday)} ad completions · ${fiatText(k.efyDistributedToday, fx)}` },
+    { label: 'Platform revenue', value: `${formatEfy(k.platformRevenueToday)} EFY`, icon: Banknote, foot: `Fees collected today · ${fiatText(k.platformRevenueToday, fx)}` },
+    { label: 'Ad spend', value: `${formatEfy(k.adSpend)} EFY`, icon: Target, foot: `${formatNumber(k.adClicks)} tracked clicks · ${fiatText(k.adSpend, fx)}` },
+    { label: 'Withdrawals', value: formatNumber(k.pendingWithdrawals), icon: Wallet, foot: `${formatEfy(k.pendingWithdrawalTotal)} EFY pending · ${fiatText(k.pendingWithdrawalTotal, fx)}` },
     { label: 'Ad views', value: formatNumber(k.adViews), icon: Eye, foot: `${formatNumber(k.adClicks)} clicks all-time` },
-    { label: 'Total rewards', value: `${formatEfy(k.rewardsToday)} EFY`, icon: Activity, foot: 'Credited from quota ledger' },
+    { label: 'Total rewards', value: `${formatEfy(k.rewardsToday)} EFY`, icon: Activity, foot: `Credited from quota ledger · ${fiatText(k.rewardsToday, fx)}` },
   ];
   return (
     <div className="admin-pane">
@@ -4561,7 +5412,7 @@ function OverviewPane({ overview, settings, loading, can, onTab }) {
                     <td><strong className="fs-11">{ad.title}</strong><span className="fs-9 muted" style={{ display: 'block' }}>{ad.advertiser}</span></td>
                     <td className="mono">{formatNumber(ad.views)}</td>
                     <td className="mono">{formatNumber(ad.clicks)}</td>
-                    <td className="mono gold-text">{formatEfy(ad.spend)} / {formatEfy(ad.rewardEfy)}</td>
+                    <td className="mono gold-text">{formatEfy(ad.spend)} / {formatEfy(ad.rewardEfy)}<Fiat efy={ad.spend} rates={fx} block /><Fiat efy={ad.rewardEfy} rates={fx} block /></td>
                   </tr>
                 ))}
                 {!overview.topAds.length && <tr><td colSpan={4}><EmptyState icon={Megaphone} title="No active ads">Create a campaign to populate delivery metrics.</EmptyState></td></tr>}
@@ -4727,7 +5578,7 @@ function slotLabel(ad) {
   return parts.join(' + ') || 'watch';
 }
 
-function AdPreviewModal({ ad, timerSeconds = 15, onClose }) {
+function AdPreviewModal({ ad, timerSeconds = 15, onClose, rates = null }) {
   if (!ad) return null;
   const slots = ad.slots || slotsFromPlacementClient(ad.placement);
   const timer = Number(timerSeconds) || 15;
@@ -4737,16 +5588,24 @@ function AdPreviewModal({ ad, timerSeconds = 15, onClose }) {
       open={Boolean(ad)}
       onClose={onClose}
       title={`Preview — ${ad.title}`}
-      subtitle={`${ad.advertiser} · local ad · ${ad.status}`}
+      subtitle={`${ad.advertiser} · ${ad.network === 'admob' ? 'AdMob network ad' : 'local ad'} · ${ad.status}`}
       size="lg"
       footer={<button type="button" className="btn btn-ghost" onClick={onClose}>Close preview</button>}
     >
       <div className="ad-preview-grid">
         <div className="ad-preview-phone">
-          <video key={ad.videoUrl} src={ad.videoUrl} poster={ad.thumbnailUrl || undefined} controls autoPlay muted loop playsInline />
+          {ad.network === 'admob' ? (
+            <div className="col center gap-8" style={{ padding: 24, textAlign: 'center', minHeight: 240 }}>
+              <Smartphone size={30} />
+              <strong>AdMob rewarded video</strong>
+              <p className="field-note">Ye video Google AdMob serve karta hai — sirf Earnify Android app ke andar dikhta hai.</p>
+            </div>
+          ) : (
+            <video key={ad.videoUrl} src={ad.videoUrl} poster={ad.thumbnailUrl || undefined} controls autoPlay muted loop playsInline />
+          )}
           <span className="ad-preview-timer"><Clock size={11} /> {timer}s</span>
           <div className="ad-preview-copy">
-            <span>Sponsored · {ad.advertiser}</span>
+            <span>{ad.network === 'admob' ? 'AdMob' : 'Sponsored'} · {ad.advertiser}</span>
             <strong>{ad.title}</strong>
           </div>
         </div>
@@ -4761,7 +5620,7 @@ function AdPreviewModal({ ad, timerSeconds = 15, onClose }) {
           </div>
           <div className="ad-preview-block ad-preview-meta">
             <div><span>Timer</span><strong>{timer}s (global)</strong></div>
-            <div><span>Reward</span><strong>{reward} EFY</strong></div>
+            <div><span>Reward</span><strong>{reward} EFY<Fiat efy={ad.rewardEfy} rates={rates} block /></strong></div>
             <div><span>Daily / user</span><strong>{ad.dailyQuotaPerUser}</strong></div>
             <div><span>Phase</span><strong>P{ad.phase}</strong></div>
           </div>
@@ -4796,7 +5655,7 @@ function AdPreviewModal({ ad, timerSeconds = 15, onClose }) {
   );
 }
 
-function AdEditor({ open, mode, ad, timerSeconds = 15, onClose, onSaved, toast }) {
+function AdEditor({ open, mode, ad, timerSeconds = 15, onClose, onSaved, toast, rates = null }) {
   const editing = mode === 'edit';
   const [form, setForm] = useState({});
   const [source, setSource] = useState('file');
@@ -4963,14 +5822,22 @@ function AdEditor({ open, mode, ad, timerSeconds = 15, onClose, onSaved, toast }
               ))}
             </div>
           </div>
-          <div className="field"><label>Reward (EFY)</label><input className="input mono" inputMode="decimal" value={form.rewardEfy || ''} onChange={(e) => set('rewardEfy', e.target.value)} /></div>
+          <div className="field">
+            <label>Reward (EFY)</label>
+            <input className="input mono" inputMode="decimal" value={form.rewardEfy || ''} onChange={(e) => set('rewardEfy', e.target.value)} />
+            <span className="fs-9 muted" style={{ display: 'block', marginTop: 4 }}>{fiatText(form.rewardEfy || 0, rates)}</span>
+          </div>
           <div className="field"><label>Platform fee override %</label><input className="input mono" inputMode="decimal" placeholder="Use platform default" value={form.platformFeePercent ?? ''} onChange={(e) => set('platformFeePercent', e.target.value)} /></div>
           <div className="field"><label>Daily quota per user</label><input className="input mono" type="number" min="1" max="100" value={form.dailyQuotaPerUser || ''} onChange={(e) => set('dailyQuotaPerUser', e.target.value)} /></div>
           <div className="field">
             <label>Ad timer</label>
             <div className="input mono" style={{ display: 'flex', alignItems: 'center', opacity: 0.85 }}>{timerSeconds}s · global</div>
           </div>
-          <div className="field"><label>Budget cap (EFY)</label><input className="input mono" inputMode="decimal" value={form.budgetCap || ''} onChange={(e) => set('budgetCap', e.target.value)} /></div>
+          <div className="field">
+            <label>Budget cap (EFY)</label>
+            <input className="input mono" inputMode="decimal" value={form.budgetCap || ''} onChange={(e) => set('budgetCap', e.target.value)} />
+            <span className="fs-9 muted" style={{ display: 'block', marginTop: 4 }}>{fiatText(form.budgetCap || 0, rates)}</span>
+          </div>
           <div className="field">
             <label>Status</label>
             <select className="select" value={form.status || 'active'} onChange={(e) => set('status', e.target.value)}>
@@ -5218,8 +6085,10 @@ function MemberEditor({ open, mode, member, roles, presetRole, onClose, onSaved,
 }
 
 function MemberDetailModal({
-  open, memberId, onClose, onChanged, onEditMember, onSafety, toast, canManage, canWithdraw, currentUserId,
+  open, memberId, onClose, onChanged, onEditMember, onSafety, toast, canManage, canWithdraw, currentUserId, rates = null,
 }) {
+  const { platform } = useApp();
+  const fx = rates || platform;
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -5336,7 +6205,7 @@ function MemberDetailModal({
       key: 'efy',
       label: 'Total EFY',
       met: Boolean(unlock.met?.efy),
-      detail: `${formatEfy(unlock.progress?.efy ?? 0)} / ${formatEfy(unlock.requirements?.efy ?? 0)}`,
+      detail: `${formatEfy(unlock.progress?.efy ?? 0)} / ${formatEfy(unlock.requirements?.efy ?? 0)} · ${fiatText(unlock.requirements?.efy ?? 0, fx)}`,
     },
   ] : [];
 
@@ -5355,7 +6224,7 @@ function MemberDetailModal({
       onClose={onClose}
       size="lg"
       title={m ? `@${m.username}` : 'User detail'}
-      subtitle={m ? `#${m.code ?? '—'} · ${m.email} · ${m.mobile}` : 'Complete per-user record — coins, level, controls and withdrawals.'}
+      subtitle={m ? `#${m.code ?? '—'} · ${m.email} · ${m.mobile}${m.signupIp ? ` · IP ${m.signupIp}` : ''}` : 'Complete per-user record — coins, level, controls and withdrawals.'}
       footer={
         <>
           <button type="button" className="btn btn-ghost" onClick={() => load()} disabled={loading || Boolean(busy)}>
@@ -5380,6 +6249,7 @@ function MemberDetailModal({
             <span className="badge badge-muted no-dot">{m.roleLabel}</span>
             <span className="badge badge-gold no-dot">{m.levelName || 'No level'} · Lv {m.levelNumber ?? '—'}</span>
             {m.monetizationVerified && <span className="badge badge-emerald no-dot"><BadgeCheck size={10} /> Verified</span>}
+            {m.isVip && <span className="badge badge-gold no-dot"><Sparkles size={10} /> VIP creator</span>}
             {m.walletUnlockOverride && <span className="badge badge-gold no-dot">Wallet override</span>}
             {m.emailUnsubscribed && <span className="badge badge-amber no-dot">Unsubscribed emails</span>}
             {m.warnings > 0 && <span className="badge badge-amber no-dot">{m.warnings} warning{m.warnings === 1 ? '' : 's'}</span>}
@@ -5388,7 +6258,7 @@ function MemberDetailModal({
           <div className="member360-grid">
             <div className="member360-tile">
               <span className="member360-label">Coins / EFY balance</span>
-              <strong className="member360-value gold">{formatEfy(wallet.balance)}</strong>
+              <strong className="member360-value gold">{formatEfy(wallet.balance)}<Fiat efy={wallet.balance} rates={fx} block /></strong>
               <span className="member360-sub">Wallet {m.walletAddress || '—'}</span>
             </div>
             <div className="member360-tile">
@@ -5429,12 +6299,12 @@ function MemberDetailModal({
               <span className="member360-sub">Joined {formatDateTime(m.createdAt)}</span>
             </div>
             <div className="member360-kv">
-              <div><span>Ad rewards earned</span><strong>{formatEfy(wallet.adsEarned)}</strong></div>
-              <div><span>Referral earnings</span><strong>{formatEfy(wallet.referralEarned)}</strong></div>
-              <div><span>Deposited</span><strong>{formatEfy(wallet.deposited)}</strong></div>
-              <div><span>Withdrawn</span><strong>{formatEfy(wallet.withdrawn)}</strong></div>
-              <div><span>Pending withdrawals</span><strong>{formatEfy(wallet.pendingWithdrawals)}</strong></div>
-              <div><span>Pending deposits</span><strong>{formatEfy(wallet.pendingDeposits)}</strong></div>
+              <div><span>Ad rewards earned</span><strong>{formatEfy(wallet.adsEarned)} <Fiat efy={wallet.adsEarned} rates={fx} /></strong></div>
+              <div><span>Referral earnings</span><strong>{formatEfy(wallet.referralEarned)} <Fiat efy={wallet.referralEarned} rates={fx} /></strong></div>
+              <div><span>Deposited</span><strong>{formatEfy(wallet.deposited)} <Fiat efy={wallet.deposited} rates={fx} /></strong></div>
+              <div><span>Withdrawn</span><strong>{formatEfy(wallet.withdrawn)} <Fiat efy={wallet.withdrawn} rates={fx} /></strong></div>
+              <div><span>Pending withdrawals</span><strong>{formatEfy(wallet.pendingWithdrawals)} <Fiat efy={wallet.pendingWithdrawals} rates={fx} /></strong></div>
+              <div><span>Pending deposits</span><strong>{formatEfy(wallet.pendingDeposits)} <Fiat efy={wallet.pendingDeposits} rates={fx} /></strong></div>
             </div>
             <div className="member360-unlock">
               <div className="member360-unlock-head">
@@ -5459,6 +6329,19 @@ function MemberDetailModal({
                 <span className="member360-sub">Sirf is member par lagu — audited</span>
               </div>
               <div className="member360-controls">
+                <div className="member360-control-row">
+                  <div>
+                    <strong>VIP creator</strong>
+                    <span>VIP ka content active users ki For You feed me jaldi upar aata hai. Baqi ranking normal algorithm se chalti hai.</span>
+                  </div>
+                  <Toggle
+                    checked={Boolean(m.isVip)}
+                    disabled={Boolean(busy)}
+                    gold
+                    onChange={(value) => toggleControl('vip', value, 'VIP creator')}
+                    label="VIP creator"
+                  />
+                </div>
                 <div className="member360-control-row">
                   <div>
                     <strong>Verified tick</strong>
@@ -5536,7 +6419,7 @@ function MemberDetailModal({
             <div className="member360-card-head">
               <h4><Banknote size={13} /> Withdrawals</h4>
               <span className="member360-sub">
-                Balance: <strong>{formatEfy(wallet.balance)}</strong> · pending {pendingWithdrawals.length}
+                Balance: <strong>{formatEfy(wallet.balance)} EFY <Fiat efy={wallet.balance} rates={fx} /></strong> · pending {pendingWithdrawals.length}
               </span>
             </div>
             {canWithdraw ? (
@@ -5551,6 +6434,9 @@ function MemberDetailModal({
                     placeholder={`Max ${formatEfy(wallet.balance)}`}
                     maxLength={16}
                   />
+                  <span className="fs-9 muted" style={{ display: 'block', marginTop: 4 }}>
+                    {formatEfy(payout.amount || 0)} EFY {fiatText(payout.amount || 0, fx)}
+                  </span>
                 </div>
                 <div className="field">
                   <label>Note <span className="hint">optional</span></label>
@@ -5577,7 +6463,7 @@ function MemberDetailModal({
               {(data.withdrawals || []).map((tx) => (
                 <div key={tx.id} className="member360-row">
                   <div className="member360-row-main">
-                    <strong>{formatEfy(tx.amount)} <span className="member360-sub">· {txMethod(tx)}</span></strong>
+                    <strong>{formatEfy(tx.amount)} <Fiat efy={tx.amount} rates={fx} /> <span className="member360-sub">· {txMethod(tx)}</span></strong>
                     <span className="member360-sub">
                       {(tx.meta?.payoutAccount ? `${tx.meta.accountTitle || ''} ${tx.meta.payoutAccount} · ` : '')}
                       {tx.note || ''}
@@ -5625,7 +6511,7 @@ function MemberDetailModal({
                 <div key={tx.id} className="member360-tx">
                   <span className="mono fs-10">{shortId(tx.id)}</span>
                   <span className="fs-10">{tx.type.replace(/_/g, ' ')}</span>
-                  <strong className="mono fs-10">{formatEfy(tx.amount)}</strong>
+                  <strong className="mono fs-10">{formatEfy(tx.amount)}<Fiat efy={tx.amount} rates={fx} block /></strong>
                   <span className={`badge ${tx.status === 'pending' ? 'badge-amber' : tx.status === 'completed' ? 'badge-emerald' : 'badge-red'} no-dot`}>
                     {tx.status}
                   </span>

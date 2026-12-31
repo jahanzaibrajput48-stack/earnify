@@ -18,6 +18,7 @@ export async function listPosts({
   officialOnly = false,
   types = null,
   excludeSeenBy = null,
+  seed = null,
 }) {
   const params = [viewerId, allowAdult];
   const conditions = [
@@ -111,6 +112,7 @@ export async function listPosts({
     const seenPenalty = p(num(cfg.algo_seen_penalty, 0.3));
     const randMin = p(num(cfg.algo_random_min, 0.85));
     const randMax = p(num(cfg.algo_random_max, 1.15));
+    const vipBoost = p(num(cfg.algo_vip_boost, 4));
     const hours = 'GREATEST(EXTRACT(EPOCH FROM (now() - p.created_at)) / 3600, 0)';
     orderBy = `(
       (
@@ -148,7 +150,12 @@ export async function listPosts({
     * CASE WHEN $1::uuid IS NOT NULL AND EXISTS (
         SELECT 1 FROM post_views pv WHERE pv.post_id = p.id AND pv.user_id = $1::uuid
       ) THEN ${seenPenalty}::float ELSE 1.0 END
-    * (${randMin}::float + random() * (${randMax}::float - ${randMin}::float))
+    * CASE WHEN u.is_vip THEN ${vipBoost}::float ELSE 1.0 END
+    * (${randMin}::float + ${
+      seed
+        ? `(('x' || substr(md5(p.id::text || ${p(String(seed))}), 1, 6))::bit(24)::int::float / 16777216.0)`
+        : 'random()'
+    } * (${randMax}::float - ${randMin}::float))
     DESC, p.created_at DESC, p.id`;
   }
   if (order === 'trending') {

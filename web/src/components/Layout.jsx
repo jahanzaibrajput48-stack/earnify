@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { AccountMenu } from './AccountMenu.jsx';
@@ -30,6 +30,17 @@ export function Layout() {
   const { user } = useApp();
   const isOwnProfile = location.pathname === '/profile'
     || (Boolean(user?.username) && location.pathname === `/u/${user.username}`);
+  const prevLocationRef = useRef(location);
+
+  useEffect(() => {
+    const prev = prevLocationRef.current;
+    prevLocationRef.current = location;
+    if (!isOwnProfile || prev.pathname === location.pathname) return;
+    if (prev.state?.fromMenu) {
+      try { sessionStorage.setItem('earnify-open-account-menu', '1'); } catch { /* ignore */ }
+      window.dispatchEvent(new Event('earnify:open-account-menu'));
+    }
+  }, [location, isOwnProfile]);
 
   useEffect(() => {
     const onKey = (event) => {

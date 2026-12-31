@@ -19,6 +19,10 @@ import { CoinMark } from './Coin.jsx';
 import { Spinner } from './ui.jsx';
 import { formatEfy, formatNumber, gradientFor, cx } from '../lib/format.js';
 import { setReelPause } from '../lib/reelPause.js';
+import {
+  getAdMobPlugin, initializeAdMob, isAdMobRewardedAvailable, withTimeout, reportAdMobFailure,
+  AD_LOAD_TIMEOUT_MS, markAdMobCooldown, isAdMobCoolingDown, admobFailureStage, admobErrorNote,
+} from '../lib/admob.js';
 
 const AD_ACCENT = {
   '--accent': 'var(--rose)',
@@ -29,7 +33,10 @@ const AD_ACCENT = {
 };
 
 export function FeedAdReel({ interval = 1, immersive = false, celebrate = true, surface = 'reels', onReward, onUnavailable }) {
-  const { user, dataSaver, toast, refreshMe } = useApp();
+  const { user, platform, dataSaver, toast, refreshMe } = useApp();
+  const admobConfig = platform?.admobRewarded || null;
+  const admobNative = Boolean(getAdMobPlugin());
+  const admobReady = isAdMobRewardedAvailable(admobConfig);
   const handlers = useRef({});
   handlers.current = { celebrate, onReward, onUnavailable };
   const stageRef = useRef(null);
@@ -49,6 +56,13 @@ export function FeedAdReel({ interval = 1, immersive = false, celebrate = true, 
   const [muted, setMuted] = useState(true);
   const [paused, setPaused] = useState(false);
   const [manualPlay, setManualPlay] = useState(false);
+  const [netBusy, setNetBusy] = useState(false);
+  const [netNote, setNetNote] = useState('');
+  const [retryTick, setRetryTick] = useState(0);
+  const netBusyRef = useRef(false);
+  const netRewardRef = useRef(false);
+  const netDisposeRef = useRef(null);
+  const autoStartedRef = useRef('');
   const pauseKey = useRef(null);
   if (!pauseKey.current) pauseKey.current = Symbol('feed-ad');
 
@@ -75,12 +89,16 @@ export function FeedAdReel({ interval = 1, immersive = false, celebrate = true, 
   }, [state]);
 
   useEffect(() => {
-    if (!inView || requested.current) return;
-    requested.current = true;
-    setState('loading');
-    api
-      .get(`/watch/next?afterReels=${Math.max(1, interval)}&mode=cadence&surface=${encodeURIComponent(surface)}`)
-      .then((data) => {
+    if (!inView || requested.current) return undefined;
+    let waitTimer = 0;
+    const request = () => {
+      if (requested.current) return;
+      requested.current = true;
+      setState('loading');
+      const useAdmob = admobReady && !isAdMobCoolingDown();
+      api
+        .get(`/watch/next?afterReels=${Math.max(1, interval)}&mode=cadence&surface=${encodeURIComponent(surface)}${useAdmob ? '&network=admob' : ''}`)
+        .then((data) => {
         if (data.kind !== 'ad' || !data.ad) {
           if (data.reason === 'quota_reached' && handlers.current.celebrate) {
             const day = new Date().toISOString().slice(0, 10);
@@ -106,16 +124,35 @@ export function FeedAdReel({ interval = 1, immersive = false, celebrate = true, 
           handlers.current.onUnavailable?.(data.reason || 'no_ads', data);
           return;
         }
-        setAd(data.ad);
-        setQuota(data.quota);
-        setRemaining(Number(data.ad.timerSeconds) || 0);
-        setState('ready');
-      })
-      .catch(() => {
-        setState('unavailable');
-        handlers.current.onUnavailable?.('load_failed');
-      });
-  }, [inView, interval, surface, user?.id]);
+          setAd(data.ad);
+          setQuota(data.quota);
+          setRemaining(Number(data.ad.timerSeconds) || 0);
+          setNetNote('');
+          setClaimError('');
+          setState('ready');
+        })
+        .catch(() => {
+          setState('unavailable');
+          handlers.current.onUnavailable?.('load_failed');
+        });
+    };
+    if (admobNative && platform === null) {
+      waitTimer = window.setTimeout(request, 2000);
+      return () => window.clearTimeout(waitTimer);
+    }
+    request();
+    return undefined;
+  }, [inView, interval, surface, user?.id, admobReady, admobNative, platform, retryTick]);
+
+  useEffect(() => () => {
+    try { netDisposeRef.current?.(); } catch { /* listener already released */ }
+    netDisposeRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (!admobNative || !admobReady) return;
+    initializeAdMob().catch(() => {});
+  }, [admobNative, admobReady]);
 
   const claimAd = useCallback(async () => {
     if (!ad || claimingRef.current || claimedRef.current === ad.engagementId) return;
@@ -156,8 +193,134 @@ export function FeedAdReel({ interval = 1, immersive = false, celebrate = true, 
     }
   }, [ad, refreshMe, toast]);
 
+  const startNetworkAd = useCallback(async () => {
+    if (!ad || ad.network !== 'admob' || netBusyRef.current || reward || claimedRef.current === ad.engagementId) return;
+    const plugin = getAdMobPlugin();
+    const config = admobConfig;
+    if (!plugin || !config?.unitId) {
+      setNetNote('AdMob is not available in this app build.');
+      return;
+    }
+    netBusyRef.current = true;
+    netRewardRef.current = false;
+    setNetBusy(true);
+    setNetNote('');
+    setClaimError('');
+    const handles = [];
+    const cancels = [];
+    let disposed = false;
+    let shown = false;
+    let showGuard = 0;
+    const clearShowGuard = () => {
+      if (showGuard) {
+        window.clearTimeout(showGuard);
+        showGuard = 0;
+      }
+    };
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      clearShowGuard();
+      cancels.forEach((fn) => {
+        try { fn(); } catch { /* noop */ }
+      });
+      handles.forEach((fn) => {
+        try { fn(); } catch { /* noop */ }
+      });
+      handles.length = 0;
+      if (netDisposeRef.current === dispose) netDisposeRef.current = null;
+    };
+    netDisposeRef.current = dispose;
+    const listen = (event, handler) => {
+      let cancelled = false;
+      Promise.resolve(plugin.addListener(event, handler)).then((handle) => {
+        if (cancelled || disposed) {
+          try { handle?.remove?.(); } catch { /* noop */ }
+          return;
+        }
+        handles.push(() => handle?.remove?.());
+      }).catch(() => {});
+      cancels.push(() => { cancelled = true; });
+    };
+    const finish = () => {
+      dispose();
+      netBusyRef.current = false;
+      setNetBusy(false);
+    };
+    const fallbackToLocal = (message) => {
+      markAdMobCooldown();
+      setNetNote(message);
+      toast(message, 'info');
+      requested.current = false;
+      autoStartedRef.current = '';
+      setAd(null);
+      setState('loading');
+      setRetryTick((tick) => tick + 1);
+    };
+    const fail = (error) => {
+      if (disposed) return;
+      netRewardRef.current = false;
+      finish();
+      const code = String(error?.message || '');
+      reportAdMobFailure(admobFailureStage(error), code || 'unknown');
+      fallbackToLocal(admobErrorNote(error));
+    };
+    listen('onRewardedVideoAdShowed', () => {
+      shown = true;
+      clearShowGuard();
+    });
+    listen('onRewardedVideoAdReward', () => {
+      netRewardRef.current = true;
+    });
+    listen('onRewardedVideoAdDismissed', () => {
+      const earned = netRewardRef.current;
+      netRewardRef.current = false;
+      finish();
+      if (earned) claimAd();
+      else setNetNote('Ad closed early — watch the full video to earn.');
+    });
+    listen('onRewardedVideoAdFailedToShow', () => {
+      if (disposed) return;
+      reportAdMobFailure('failed-to-show event', '');
+      netRewardRef.current = false;
+      finish();
+      fallbackToLocal('Ad could not be shown — loading a local ad instead.');
+    });
+    try {
+      await initializeAdMob();
+      await withTimeout(
+        plugin.prepareRewardVideoAd({
+          adId: config.unitId,
+          isTesting: Boolean(config.testMode),
+          immersiveMode: true,
+        }),
+        AD_LOAD_TIMEOUT_MS,
+        'AD_LOAD_TIMEOUT',
+      );
+      showGuard = window.setTimeout(() => {
+        if (shown || netRewardRef.current || disposed) return;
+        reportAdMobFailure('show timeout', '12s');
+        netRewardRef.current = false;
+        finish();
+        fallbackToLocal('Ad could not open — loading a local ad instead.');
+      }, 12000);
+      await plugin.showRewardVideoAd();
+      netRewardRef.current = true;
+    } catch (error) {
+      fail(error);
+    }
+  }, [ad, admobConfig, claimAd, reward, toast]);
+
+  useEffect(() => {
+    if (state !== 'ready' || ad?.network !== 'admob' || surface === 'reels' || reward) return;
+    if (autoStartedRef.current === ad.engagementId) return;
+    autoStartedRef.current = ad.engagementId;
+    startNetworkAd();
+  }, [state, ad, surface, reward, startNetworkAd]);
+
   useEffect(() => {
     if (state !== 'ready' || reward || paused || !inView || !videoMounted) return undefined;
+    if (ad?.network === 'admob') return undefined;
     if (remaining <= 0) return undefined;
     const startRemaining = remaining;
     const startedAt = Date.now();
@@ -169,16 +332,16 @@ export function FeedAdReel({ interval = 1, immersive = false, celebrate = true, 
   }, [state, reward, paused, inView, videoMounted]);
 
   useEffect(() => {
-    if (state === 'ready' && inView && videoMounted && !reward && remaining === 0) claimAd();
-  }, [state, inView, videoMounted, reward, remaining, claimAd]);
+    if (state === 'ready' && inView && videoMounted && !reward && remaining === 0 && ad?.network !== 'admob') claimAd();
+  }, [state, inView, videoMounted, reward, remaining, claimAd, ad?.network]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     video.muted = muted;
-    if (state === 'ready' && inView && !paused) video.play().catch(() => setPaused(true));
+    if (state === 'ready' && inView && !paused && ad?.network !== 'admob') video.play().catch(() => setPaused(true));
     else video.pause();
-  }, [state, inView, paused, muted, videoMounted]);
+  }, [state, inView, paused, muted, videoMounted, ad?.network]);
 
   const visit = async () => {
     if (!ad) return;
@@ -249,6 +412,91 @@ export function FeedAdReel({ interval = 1, immersive = false, celebrate = true, 
         <span className="feed-ad-loading-badge"><CoinMark size={18} /> Sponsored break</span>
         <Spinner />
       </div>
+    );
+  }
+
+  if (ad?.network === 'admob') {
+    return (
+      <article className={cx('video-card', 'reel-card', 'feed-ad-card', 'network-ad-card', immersive && 'reel-immersive')} style={AD_ACCENT}>
+        <div className="vc-stage-wrap" ref={stageRef}>
+          <div className="vc-stage" aria-label="Rewarded video ad" style={{ background: gradientFor(ad.id) }}>
+            {immersive && (
+              <span className="ad-fit-backdrop" aria-hidden="true" style={{ backgroundImage: gradientFor(ad.id) }} />
+            )}
+            <span className="vc-shade-top" />
+            <span className="vc-shade-bottom" />
+
+            <header className="ad-top">
+              <span className="ad-sponsored-chip">AdMob</span>
+              <span className="ad-advertiser">{ad.advertiser} · Rewarded video</span>
+              <span className={cx('ad-reel-timer', reward && 'is-done')} aria-live="polite">
+                {reward ? (
+                  <><CheckCircle2 size={12} /> Paid</>
+                ) : (
+                  <><Play size={12} /> Video</>
+                )}
+              </span>
+            </header>
+
+            <div className="ad-info">
+              <div className="ad-reward-line">
+                <span className="ad-coin"><CoinMark size={20} /></span>
+                <strong>{reward ? `+${formatEfy(reward.earned)} EFY` : `${formatEfy(ad.netReward)} EFY`}</strong>
+                <span className="ad-reward-caption">
+                  {reward ? 'Credited to your wallet' : 'Watch the full AdMob video to earn'}
+                </span>
+              </div>
+              <h3>{ad.title}</h3>
+              {ad.description && <p>{ad.description}</p>}
+
+              {reward ? (
+                <div className="ad-claimed">
+                  <CheckCircle2 size={16} />
+                  <span>Reward credited to your wallet</span>
+                </div>
+              ) : (
+                <div className="ad-actions">
+                  <button
+                    type="button"
+                    className="btn btn-gold btn-sm ad-claim-btn"
+                    onClick={(event) => { event.stopPropagation(); startNetworkAd(); }}
+                    disabled={netBusy || claiming}
+                  >
+                    {netBusy ? (
+                      <><Spinner /> Loading ad…</>
+                    ) : claiming ? (
+                      <><Spinner /> Crediting…</>
+                    ) : (
+                      <><Play size={14} /> Watch video · +{formatEfy(ad.netReward)} EFY</>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {(netNote || claimError) && <p className="ad-error">{netNote || claimError}</p>}
+              {netBusy && (
+                <div className="ad-progress">
+                  <span style={{ width: '100%', opacity: 0.75 }} />
+                </div>
+              )}
+            </div>
+
+            <div className="ad-side-badge">
+              <span className="ad-side-coin"><CoinMark size={18} /></span>
+              <span>{reward ? 'Paid' : 'AdMob'}</span>
+            </div>
+          </div>
+        </div>
+
+        {!immersive && (
+          <footer className="vc-footnote">
+            <span><ShieldCheck size={11} /> AdMob rewarded video · {ad.advertiser}</span>
+            <span className="vc-footnote-tag">
+              {quota ? (quota.unlimited ? `Daily ads ${quota.used}/∞` : `Daily ads ${quota.used}/${quota.limit}`) : 'Rewarded ad'}
+            </span>
+          </footer>
+        )}
+      </article>
     );
   }
 

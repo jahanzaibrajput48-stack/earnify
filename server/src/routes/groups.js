@@ -235,7 +235,7 @@ router.patch(
       );
       if (!rows[0]) throw new ApiError(404, 'GROUP_NOT_FOUND', 'Group not found.');
       if (!['owner', 'admin'].includes(rows[0].role)) {
-        throw new ApiError(403, 'FORBIDDEN', 'Sirf group owner/admin name change kar sakta hai.');
+        throw new ApiError(403, 'FORBIDDEN', 'Only the group owner/admin can change the name.');
       }
       await client.query('UPDATE chat_groups SET name = $2, updated_at = now() WHERE id = $1::uuid', [groupId, body.name]);
     });
@@ -296,10 +296,10 @@ router.delete(
       if (!targetRows[0]) throw new ApiError(404, 'USER_NOT_FOUND', 'Member not found.');
       if (!leaving) {
         if (!['owner', 'admin'].includes(myRole)) {
-          throw new ApiError(403, 'FORBIDDEN', 'Sirf owner/admin members remove kar sakta hai.');
+          throw new ApiError(403, 'FORBIDDEN', 'Only the owner/admin can remove members.');
         }
         if (targetRows[0].role === 'owner') {
-          throw new ApiError(400, 'CANNOT_REMOVE_OWNER', 'Group owner ko remove nahi kiya ja sakta.');
+          throw new ApiError(400, 'CANNOT_REMOVE_OWNER', 'The group owner cannot be removed.');
         }
         await client.query('DELETE FROM chat_group_members WHERE group_id = $1::uuid AND user_id = $2::uuid', [groupId, targetId]);
         return { left: false, deleted: false };
@@ -391,9 +391,9 @@ router.patch(
       );
       const message = rows[0];
       if (!message) throw new ApiError(404, 'MESSAGE_NOT_FOUND', 'Message not found.');
-      if (message.deleted_at) throw new ApiError(409, 'MESSAGE_DELETED', 'Deleted message edit nahi ho sakti.');
+      if (message.deleted_at) throw new ApiError(409, 'MESSAGE_DELETED', 'A deleted message cannot be edited.');
       if (Date.now() - new Date(message.created_at).getTime() > EDIT_WINDOW_MS) {
-        throw new ApiError(400, 'EDIT_WINDOW_EXPIRED', 'Edit window (15 minutes) guzar chuki hai.');
+        throw new ApiError(400, 'EDIT_WINDOW_EXPIRED', 'The edit window (15 minutes) has passed.');
       }
       await client.query('UPDATE chat_group_messages SET body = $2, edited_at = now() WHERE id = $1::uuid', [messageId, body.body]);
     });

@@ -19,6 +19,7 @@ import './styles/coming-soon.css';
 import './styles/wallet-services.css';
 import './styles/messages.css';
 import './styles/groups-calls.css';
+import './styles/agency.css';
 
 initErrorReporter();
 

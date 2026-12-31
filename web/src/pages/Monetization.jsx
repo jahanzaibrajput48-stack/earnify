@@ -172,12 +172,12 @@ export function Monetization() {
             )}
             {verificationPaused && (
               <p className="fs-9 muted" style={{ marginTop: 10 }}>
-                Admin ne creator verification temporarily pause ki hai. Thodi der baad try karein.
+                Creator verification is temporarily paused by the admin. Try again in a little while.
               </p>
             )}
             {verificationInstant && (
               <p className="fs-9 muted" style={{ marginTop: 10 }}>
-                Admin ne verification open kar di hai — requirements maaf hain, apply karte hi verified ho jayenge.
+                The admin has opened verification — requirements are waived and you become verified as soon as you apply.
               </p>
             )}
             {creatorApp && !eligible && !verificationPaused && (

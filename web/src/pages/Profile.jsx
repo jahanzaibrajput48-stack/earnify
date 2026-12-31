@@ -19,13 +19,14 @@ import {
 } from '../components/ui.jsx';
 import { copyText } from '../lib/clipboard.js';
 import { cx, formatNumber } from '../lib/format.js';
+import { useBackHandler } from '../lib/backNav.js';
 
 const LEVEL_AD_UNAVAILABLE = {
-  quota_reached: 'Aaj ka rewarded-ad limit poora ho gaya — kal dobara try karein.',
-  no_ads: 'Abhi koi rewarded ad available nahi. Thori der baad try karein.',
-  phase1_off: 'Rewarded ads abhi band hain.',
-  phase2_off: 'Rewarded ads abhi band hain.',
-  load_failed: 'Ad load nahi hua — connection check karke dobara try karein.',
+  quota_reached: 'Today’s rewarded-ad limit is done — try again tomorrow.',
+  no_ads: 'No rewarded ad is available right now. Try again shortly.',
+  phase1_off: 'Rewarded ads are currently off.',
+  phase2_off: 'Rewarded ads are currently off.',
+  load_failed: 'Ad could not load — check your connection and try again.',
 };
 
 const TABS = [
@@ -91,6 +92,7 @@ export function Profile() {
   const [connectionsLoading, setConnectionsLoading] = useState(false);
   const [connectionBusy, setConnectionBusy] = useState(null);
   const [levelAdOpen, setLevelAdOpen] = useState(false);
+  useBackHandler(() => setLevelAdOpen(false), levelAdOpen);
   const [levelBusy, setLevelBusy] = useState(false);
   const avatarInput = useRef(null);
   const bannerInput = useRef(null);
@@ -129,7 +131,7 @@ export function Profile() {
     try {
       const result = await api.post('/activity/level-up');
       const up = result.unlock?.level;
-      toast(up ? `Level up! Ab aap Lv ${up.levelNumber} ${up.name} par hain.` : 'Level up!', 'success');
+      toast(up ? `Level up! You are now Lv ${up.levelNumber} ${up.name}.` : 'Level up!', 'success');
       setLevelAdOpen(false);
       await Promise.all([refreshProfile(), refreshMe({ silent: true })]);
     } catch (err) {
@@ -577,7 +579,7 @@ export function Profile() {
           <span className="level-unlock-icon"><Crown size={19} /></span>
           <div className="level-unlock-copy">
             <strong>Lv {levelInfo.nextLevelNumber} {levelInfo.nextName} unlock ready!</strong>
-            <span>Ek short ad dekhein aur agla level unlock karein. Unlock ke baad uploads, din aur streak zero se count honge — referrals lifetime rehte hain.</span>
+            <span>Watch a short ad to unlock the next level. After unlocking, uploads, days and streak start fresh from zero — referrals stay lifetime.</span>
           </div>
           <button
             type="button"
@@ -625,7 +627,7 @@ export function Profile() {
             </div>
             {displayAds.length > 0
               ? <DisplayAd ad={displayAds[0]} />
-              : <NetworkAd placement="feed" className="profile-network-ad" />}
+              : <NetworkAd placement="profile" className="profile-network-ad" />}
           </>
         ) : (
           <div className="post-grid">
@@ -639,7 +641,7 @@ export function Profile() {
                   {(rowEnd || isLast) && (
                     displayAds.length > 0
                       ? <DisplayAd ad={displayAds[slot % displayAds.length]} />
-                      : <NetworkAd placement="feed" className="profile-network-ad" />
+                      : <NetworkAd placement="profile" className="profile-network-ad" />
                   )}
                 </Fragment>
               );

@@ -314,6 +314,7 @@ ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS who_can_message TEXT NOT NULL
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS who_can_comment TEXT NOT NULL DEFAULT 'everyone';
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS show_activity BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS efy_usd_rate NUMERIC(20, 8) NOT NULL DEFAULT 0.0125;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS usd_pkr_rate NUMERIC(20, 4) NOT NULL DEFAULT 280;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS admin_ip_allowlist TEXT NOT NULL DEFAULT '';
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS withdrawal_min_efy NUMERIC(20, 8) NOT NULL DEFAULT 10;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS creator_min_views BIGINT NOT NULL DEFAULT 1000;
@@ -328,6 +329,8 @@ ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsense_client TEXT NOT N
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsense_slot_feed TEXT NOT NULL DEFAULT '';
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsense_slot_post TEXT NOT NULL DEFAULT '';
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsense_slot_explore TEXT NOT NULL DEFAULT '';
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsense_slot_profile TEXT NOT NULL DEFAULT '';
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsense_slot_messages TEXT NOT NULL DEFAULT '';
 -- Adsterra (banner keys per placement + optional in-page push invoke.js URL).
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS ads_provider TEXT NOT NULL DEFAULT 'adsense';
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_feed_key TEXT NOT NULL DEFAULT '';
@@ -339,6 +342,12 @@ ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_explore_s
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_feed_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_post_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_explore_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_profile_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_profile_size TEXT NOT NULL DEFAULT '300x250';
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_profile_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_messages_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_messages_size TEXT NOT NULL DEFAULT '300x250';
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_banner_messages_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS adsterra_inpage_push_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS wallet_unlock_hours INTEGER NOT NULL DEFAULT 24;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS wallet_min_uploads INTEGER NOT NULL DEFAULT 1;
@@ -698,8 +707,10 @@ ALTER TABLE transactions ADD CONSTRAINT transactions_type_check CHECK (type IN (
   'welcome_bonus', 'deposit', 'withdrawal', 'p2p_send', 'p2p_receive',
   'ad_reward', 'stock_buy', 'stock_sell', 'admin_adjustment',
   'referral_bonus', 'referral_commission', 'daily_bonus', 'withdrawal_refund',
-  'gift_sent', 'gift_received', 'super_chat_sent', 'super_chat_received', 'boost_spend',
-  'race_win', 'race_loss', 'creator_earning'));
+  'gift_sent', 'gift_received', 'first_gift_bonus', 'super_chat_sent', 'super_chat_received', 'boost_spend',
+  'race_win', 'race_loss', 'creator_earning', 'agency_commission',
+  'convert_to_diamond', 'diamond_convert_in', 'diamond_deposit', 'diamond_withdrawal',
+  'diamond_withdrawal_refund', 'diamond_gift_sent', 'diamond_gift_received', 'diamond_admin_adjustment'));
 
 CREATE TABLE IF NOT EXISTS live_messages (
   id          UUID PRIMARY KEY,
@@ -1068,6 +1079,7 @@ ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS creator_cpm_efy NUMERIC(2
 -- Separate ad toggles: ad gap switch + circle coin timer ad (2026-12-20)
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS ad_gap_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS circle_ad_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS circle_ad_cooldown_minutes INTEGER NOT NULL DEFAULT 5;
 
 -- FCM device tokens for Android app push notifications (2026-12-20)
 CREATE TABLE IF NOT EXISTS push_tokens (
@@ -1131,3 +1143,199 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_level_unlocks_engagement ON level_unlocks(
 -- Signup age (18+) + terms acceptance (2026-12-22)
 ALTER TABLE users ADD COLUMN IF NOT EXISTS age INTEGER;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ;
+
+
+-- Live Agency program (2026-12-22): hosts join agencies, owners earn a commission from host live income.
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS agency_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS agency_max_commission_percent NUMERIC(5, 2) NOT NULL DEFAULT 20;
+
+CREATE TABLE IF NOT EXISTS agencies (
+  id               UUID PRIMARY KEY,
+  owner_id         UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  name             TEXT NOT NULL,
+  description      TEXT NOT NULL DEFAULT '',
+  commission_rate  NUMERIC(5, 2) NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 50),
+  join_policy      TEXT NOT NULL DEFAULT 'approval' CHECK (join_policy IN ('open', 'approval')),
+  status           TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_agencies_status ON agencies(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS agency_members (
+  id          UUID PRIMARY KEY,
+  agency_id   UUID NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+  user_id     UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'invited', 'active')),
+  invited_by  UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  joined_at   TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_agency_members_agency ON agency_members(agency_id, status);
+
+CREATE TABLE IF NOT EXISTS agency_commissions (
+  id            UUID PRIMARY KEY,
+  agency_id     UUID REFERENCES agencies(id) ON DELETE SET NULL,
+  owner_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  host_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  source_type   TEXT NOT NULL CHECK (source_type IN ('live_gift', 'super_chat')),
+  source_id     TEXT,
+  post_id       UUID REFERENCES posts(id) ON DELETE SET NULL,
+  host_efy      NUMERIC(20, 8) NOT NULL,
+  rate_percent  NUMERIC(5, 2) NOT NULL,
+  amount        NUMERIC(20, 8) NOT NULL CHECK (amount > 0),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_agency_commissions_agency ON agency_commissions(agency_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agency_commissions_owner ON agency_commissions(owner_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agency_commissions_host ON agency_commissions(host_id, created_at DESC);
+
+ALTER TABLE live_gifts ADD COLUMN IF NOT EXISTS agency_commission NUMERIC(20, 8) NOT NULL DEFAULT 0;
+
+-- AdMob rewarded video (Android app). Network ads live in `ads` with network='admob'
+-- so the existing engagement / reward / quota / referral engine applies unchanged.
+ALTER TABLE ads ADD COLUMN IF NOT EXISTS network TEXT;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS admob_rewarded_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS admob_rewarded_unit_id TEXT NOT NULL DEFAULT 'ca-app-pub-1865265343259925/4413917831';
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS admob_test_mode BOOLEAN NOT NULL DEFAULT TRUE;
+
+INSERT INTO ads
+  (id, advertiser, title, description, video_url, phase, placement,
+   slot_feed, slot_reels, slot_watch, slot_boost, reward_efy,
+   daily_quota_per_user, avg_timer_seconds, budget_cap, status, network)
+VALUES
+  ('7a3f9b2c-1d4e-4a6b-9c8d-0e1f2a3b4c5d', 'AdMob', 'AdMob Rewarded (APK)',
+   'Google AdMob rewarded video played inside the Earnify Android app.',
+   '', 2, 'watch', FALSE, TRUE, TRUE, FALSE, 100,
+   1000, 15, 100000000000, 'active', 'admob')
+ON CONFLICT (id) DO NOTHING;
+
+-- Fake-gate anti-abuse settings, Gmail alias canonicalization and display-ad view/click dedupe.
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS fake_gate_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS ad_grace_seconds INTEGER NOT NULL DEFAULT 2;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS admob_min_watch_seconds INTEGER NOT NULL DEFAULT 5;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_key TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_ip TEXT;
+ALTER TABLE pending_registrations ADD COLUMN IF NOT EXISTS email_key TEXT;
+ALTER TABLE pending_registrations ADD COLUMN IF NOT EXISTS signup_ip TEXT;
+
+UPDATE users
+SET email_key = CASE
+  WHEN lower(email) LIKE '%@gmail.com' OR lower(email) LIKE '%@googlemail.com'
+    THEN replace(split_part(split_part(lower(email), '@', 1), '+', 1), '.', '') || '@gmail.com'
+  ELSE lower(email)
+END
+WHERE email_key IS NULL AND email IS NOT NULL;
+
+UPDATE pending_registrations
+SET email_key = CASE
+  WHEN lower(email) LIKE '%@gmail.com' OR lower(email) LIKE '%@googlemail.com'
+    THEN replace(split_part(split_part(lower(email), '@', 1), '+', 1), '.', '') || '@gmail.com'
+  ELSE lower(email)
+END
+WHERE email_key IS NULL AND email IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_users_email_key ON users(email_key);
+
+CREATE TABLE IF NOT EXISTS ad_display_views (
+  ad_id      UUID NOT NULL REFERENCES ads(id) ON DELETE CASCADE,
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  view_date  DATE NOT NULL DEFAULT CURRENT_DATE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (ad_id, user_id, view_date)
+);
+
+CREATE TABLE IF NOT EXISTS ad_display_clicks (
+  ad_id      UUID NOT NULL REFERENCES ads(id) ON DELETE CASCADE,
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  click_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (ad_id, user_id, click_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ad_engagements_completed_at ON ad_engagements(user_id, completed_at DESC) WHERE status = 'completed';
+
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS media_kind TEXT NOT NULL DEFAULT 'image';
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_vip BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS algo_vip_boost DOUBLE PRECISION NOT NULL DEFAULT 4;
+
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS live_camera_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS live_mic_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE gifts ADD COLUMN IF NOT EXISTS animation TEXT NOT NULL DEFAULT 'sparkle';
+ALTER TABLE live_lenses ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS live_wallpapers (
+  id UUID PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  emoji TEXT NOT NULL DEFAULT '🖼️',
+  image_url TEXT NOT NULL DEFAULT '',
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 100,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_live_wallpapers_active ON live_wallpapers(active, sort_order);
+INSERT INTO live_wallpapers (id, key, label, emoji, sort_order) VALUES
+  ('11111111-1111-4111-8111-111111111101', 'midnight', 'Midnight', '🌌', 10),
+  ('11111111-1111-4111-8111-111111111102', 'sunset', 'Sunset', '🌅', 20),
+  ('11111111-1111-4111-8111-111111111103', 'ocean', 'Ocean', '🌊', 30),
+  ('11111111-1111-4111-8111-111111111104', 'aurora', 'Aurora', '🌠', 40),
+  ('11111111-1111-4111-8111-111111111105', 'rose', 'Rose', '🌹', 50),
+  ('11111111-1111-4111-8111-111111111106', 'forest', 'Forest', '🌲', 60),
+  ('11111111-1111-4111-8111-111111111107', 'gold', 'Gold', '✨', 70),
+  ('11111111-1111-4111-8111-111111111108', 'neon', 'Neon', '💜', 80)
+ON CONFLICT (key) DO NOTHING;
+
+-- Diamond EFY second currency: golden EFY converts one-way to diamonds; diamonds support
+-- recharge packages, manual deposits/withdrawals and creator gifting.
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS balance_diamond NUMERIC(20, 8) NOT NULL DEFAULT 0;
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'efy';
+ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_type_check;
+ALTER TABLE transactions ADD CONSTRAINT transactions_type_check CHECK (type IN (
+  'welcome_bonus', 'deposit', 'withdrawal', 'p2p_send', 'p2p_receive',
+  'ad_reward', 'stock_buy', 'stock_sell', 'admin_adjustment',
+  'referral_bonus', 'referral_commission', 'daily_bonus', 'withdrawal_refund',
+  'gift_sent', 'gift_received', 'first_gift_bonus', 'super_chat_sent', 'super_chat_received', 'boost_spend',
+  'race_win', 'race_loss', 'creator_earning', 'agency_commission',
+  'convert_to_diamond', 'diamond_convert_in', 'diamond_deposit', 'diamond_withdrawal',
+  'diamond_withdrawal_refund', 'diamond_gift_sent', 'diamond_gift_received', 'diamond_admin_adjustment'));
+
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_gifting_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_convert_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_convert_rate NUMERIC(20, 8) NOT NULL DEFAULT 100;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_convert_fee_percent NUMERIC(5, 2) NOT NULL DEFAULT 2;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_convert_min_efy NUMERIC(20, 8) NOT NULL DEFAULT 100;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_convert_max_efy NUMERIC(20, 8) NOT NULL DEFAULT 100000;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_deposit_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_withdrawal_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_withdrawal_min NUMERIC(20, 8) NOT NULL DEFAULT 10;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_withdrawal_fee_percent NUMERIC(5, 2) NOT NULL DEFAULT 2;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_price_pkr NUMERIC(20, 8) NOT NULL DEFAULT 2.5;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS diamond_price_usd NUMERIC(20, 8) NOT NULL DEFAULT 0.02;
+
+CREATE TABLE IF NOT EXISTS diamond_packages (
+  id             UUID PRIMARY KEY,
+  name           TEXT NOT NULL,
+  diamonds       NUMERIC(20, 8) NOT NULL CHECK (diamonds > 0),
+  bonus_diamonds NUMERIC(20, 8) NOT NULL DEFAULT 0 CHECK (bonus_diamonds >= 0),
+  price_pkr      NUMERIC(20, 2) NOT NULL CHECK (price_pkr > 0),
+  price_usd      NUMERIC(20, 2) NOT NULL CHECK (price_usd > 0),
+  active         BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order     INTEGER NOT NULL DEFAULT 0,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_diamond_packages_active ON diamond_packages(active, sort_order);
+
+INSERT INTO diamond_packages (id, name, diamonds, bonus_diamonds, price_pkr, price_usd, sort_order) VALUES
+  ('d2000000-0000-4000-8000-000000000001', 'Starter', 100, 0, 250, 1.99, 10),
+  ('d2000000-0000-4000-8000-000000000002', 'Popular', 500, 25, 1000, 5.99, 20),
+  ('d2000000-0000-4000-8000-000000000003', 'Pro', 1200, 100, 2200, 12.99, 30),
+  ('d2000000-0000-4000-8000-000000000004', 'Elite', 3000, 400, 5000, 29.99, 40)
+ON CONFLICT (id) DO NOTHING;
+
+ALTER TABLE gifts ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'efy';
+ALTER TABLE live_gifts ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'efy';

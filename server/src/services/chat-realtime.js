@@ -170,8 +170,18 @@ export function attachChatSocket(ws, user) {
   }
   set.add(ws);
   ws.on('error', () => {});
+  let windowStart = Date.now();
+  let windowCount = 0;
   ws.on('message', async (data, isBinary) => {
     if (isBinary) return;
+    const now = Date.now();
+    if (now - windowStart > 10000) {
+      windowStart = now;
+      windowCount = 0;
+    }
+    windowCount += 1;
+    if (windowCount > 120) return;
+    if (data.length > 65536) return;
     try {
       const msg = JSON.parse(data.toString());
       if (msg?.type === 'ping') sendJson(ws, { type: 'pong' });

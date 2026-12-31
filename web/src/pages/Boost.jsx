@@ -85,7 +85,7 @@ export function Boost() {
       const data = await api.post('/boosts/coin', { postId: selected, minutes: option.minutes });
       setState(data.state);
       refreshMe();
-      toast(`Boost live — agle ${option.minutes} minutes tak feed me upar.`, 'success');
+      toast(`Boost is live — your content moves up in the feed for the next ${option.minutes} minutes.`, 'success');
     } catch (error) {
       toast(error.message, 'error');
     } finally {
@@ -121,7 +121,7 @@ export function Boost() {
       setAd(null);
       setState(data.state);
       refreshMe();
-      toast(`Ad complete — ${data.minutes} min ka boost live hai.`, 'success');
+      toast(`Ad complete — a ${data.minutes} minute boost is live.`, 'success');
     } catch (error) {
       toast(error.message, 'error');
     } finally {
@@ -153,7 +153,7 @@ export function Boost() {
       <PageHead
         eyebrow={<span className="eyebrow"><Rocket size={12} /> Creator boost</span>}
         title="Boost"
-        sub="Apni purani reels ya posts ko feed me upar le kar aayen — EFY coins se ya ek rewarded ad dekh kar. Boost ke doran aap ka purana content ki jagah boosted video dikhti hai."
+        sub="Bring your older reels or posts back to the top of the feed — with EFY coins or by watching a rewarded ad. During a boost, your boosted video appears in place of your older content."
       />
 
       {!state?.enabled && (
@@ -161,7 +161,7 @@ export function Boost() {
           <Rocket size={16} />
           <div>
             <strong>Boosts are paused</strong>
-            <p className="fs-11 muted">Platform admin ne boost system filhal band rakha hai. Thori dair baad check karein.</p>
+            <p className="fs-11 muted">The platform admin has turned off boosts right now. Check again shortly.</p>
           </div>
         </div>
       )}
@@ -183,7 +183,7 @@ export function Boost() {
             </div>
           </div>
           <div className="boost-progress"><span style={{ width: `${activePercent}%` }} /></div>
-          <p className="fs-10 muted">Aap ki ye upload ab viewers ke For You feed me us author ke purane content ki jagah show ho rahi hai.</p>
+          <p className="fs-10 muted">This upload now shows in viewers’ For You feed in place of your older content.</p>
         </div>
       )}
 
@@ -192,7 +192,7 @@ export function Boost() {
           <Timer size={16} />
           <div>
             <strong>Next boost in {clock(cooldownLeft)}</strong>
-            <p className="fs-11 muted">Boosts ke darmiyan gap zaroori hai — ek sath multiple boosts nahi chal sakti.</p>
+            <p className="fs-11 muted">There is a gap between boosts — multiple boosts cannot run at the same time.</p>
           </div>
         </div>
       )}
@@ -202,15 +202,15 @@ export function Boost() {
           <div className="card boost-card">
             <div className="card-head">
               <div>
-                <h3>1. Apna content chunein</h3>
-                <p className="sub">Sirf aap ki published reels aur posts boost ho sakti hain</p>
+                <h3>1. Choose your content</h3>
+                <p className="sub">Only your published reels and posts can be boosted</p>
               </div>
               <span className="badge badge-muted no-dot">{posts.length} eligible</span>
             </div>
             <div className="card-body">
               {posts.length === 0 ? (
-                <EmptyState icon={Rocket} title="Koi upload nahi mili">
-                  Pehle koi reel ya photo post publish karein, phir usse boost karein.
+                <EmptyState icon={Rocket} title="No uploads found">
+                  Publish a reel or photo post first, then boost it.
                 </EmptyState>
               ) : (
                 <div className="boost-posts">
@@ -237,8 +237,8 @@ export function Boost() {
           <div className="card boost-card">
             <div className="card-head">
               <div>
-                <h3>2. Boost ka tareeqa chunein</h3>
-                <p className="sub">Coins se time khareedein, ya ad dekh kar zyada time payen</p>
+                <h3>2. Choose a boost type</h3>
+                <p className="sub">Buy time with coins, or get more time by watching an ad</p>
               </div>
             </div>
             <div className="card-body col gap-12">
@@ -289,7 +289,7 @@ export function Boost() {
                       {busy ? 'Starting…' : <><Rocket size={13} /> Boost {option?.minutes || 0} min — {formatEfy(option?.coins || 0)} EFY</>}
                     </button>
                   </div>
-                  <p className="fs-9 muted">Time zyada chunein to coins bhi zyada lagte hain — options admin ke set kiye hue rates se aate hain.</p>
+                  <p className="fs-9 muted">More time costs more coins — options come from the rates set by the admin.</p>
                 </div>
               ) : (
                 <div className="col gap-12">
@@ -297,7 +297,7 @@ export function Boost() {
                     <Play size={18} />
                     <div>
                       <strong>1 ad = {state.adMinutes} minutes boost</strong>
-                      <p className="fs-10 muted">Ad ka poora timer mukammal hone ke baad hi boost activate hota hai. Ads se coins se zyada time milta hai.</p>
+                      <p className="fs-10 muted">The boost activates only after the full ad timer finishes. Ads give more time than coins.</p>
                     </div>
                   </div>
                   <button type="button" className="btn btn-primary btn-sm" onClick={openAd} disabled={!canStart}>
@@ -341,7 +341,7 @@ export function Boost() {
         open={Boolean(ad)}
         onClose={() => { if (!adClaiming) setAd(null); }}
         title="Watch to boost"
-        subtitle={ad ? `${ad.ad.advertiser} · ${ad.boostMinutes} minutes ka boost milega` : ''}
+        subtitle={ad ? `${ad.ad.advertiser} · you will get a ${ad.boostMinutes} minute boost` : ''}
         size="lg"
         closeOnBackdrop={false}
       >
@@ -357,7 +357,7 @@ export function Boost() {
             </div>
             <div className="boost-progress"><span style={{ width: `${adPercent}%` }} /></div>
             <div className="row between wrap gap-8">
-              <span className="fs-10 muted">Ad poora dekhne ke baad boost khud activate ho jayega.</span>
+              <span className="fs-10 muted">The boost activates automatically after you watch the full ad.</span>
               <button type="button" className="btn btn-primary btn-sm" onClick={claimAd} disabled={adClaiming || adRemaining > 0}>
                 {adClaiming ? 'Activating…' : adRemaining > 0 ? `${adRemaining}s…` : <><Rocket size={13} /> Activate boost</>}
               </button>

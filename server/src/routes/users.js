@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { query } from '../db.js';
 import { UPLOAD_DIR } from '../config.js';
+import { deleteMediaByUrl } from '../services/storage.js';
 import { clearAuthCache, clearAuthCookie, requireAuth, requireVerified } from '../middleware/auth.js';
 import { isOfficialAdmin } from '../middleware/rbac.js';
 import { uploadImage } from '../middleware/upload.js';
@@ -835,12 +836,15 @@ router.delete(
     if (!(await bcrypt.compare(body.password, user.password_hash))) {
       throw new ApiError(400, 'INVALID_PASSWORD', 'Password is incorrect.');
     }
-    const files = [user.avatar_url, user.banner_url]
-      .filter((url) => typeof url === 'string' && url.startsWith('/uploads/'))
-      .map((url) => path.join(UPLOAD_DIR, path.basename(url)));
+    const mediaUrls = [user.avatar_url, user.banner_url]
+      .filter((url) => typeof url === 'string' && url.startsWith('/uploads/'));
+    const files = mediaUrls.map((url) => path.join(UPLOAD_DIR, path.basename(url)));
     await query('DELETE FROM users WHERE id = $1', [user.id]);
     clearAuthCookie(res);
-    await Promise.all(files.map((file) => fs.unlink(file).catch(() => {})));
+    await Promise.all([
+      ...files.map((file) => fs.unlink(file).catch(() => {})),
+      ...mediaUrls.map((url) => deleteMediaByUrl(url)),
+    ]);
     res.json({ deleted: true });
   }),
 );

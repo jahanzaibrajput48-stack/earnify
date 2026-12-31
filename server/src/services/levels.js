@@ -214,7 +214,7 @@ export async function unlockLevel(userId) {
     }
     const stats = { ...(await getUserLevelStats(client, userId)), levelId };
     const { current, next } = resolveLevel(levels, stats);
-    if (!next) throw new ApiError(409, 'MAX_LEVEL', 'Aap pehle se highest level par hain.');
+    if (!next) throw new ApiError(409, 'MAX_LEVEL', 'You are already at the highest level.');
     if (!meetsRequirements(next, stats)) {
       const pending = requirementProgress(next, stats)
         .filter((item) => !item.met)
@@ -222,7 +222,7 @@ export async function unlockLevel(userId) {
       throw new ApiError(
         409,
         'LEVEL_ELIGIBILITY_REQUIRED',
-        `Level unlock ke liye requirements poori karein: ${pending.join(', ')}.`,
+        `Complete the requirements to unlock this level: ${pending.join(', ')}.`,
       );
     }
     const { rows: engRows } = await client.query(
@@ -235,7 +235,7 @@ export async function unlockLevel(userId) {
     );
     const engagement = engRows[0];
     if (!engagement) {
-      throw new ApiError(409, 'LEVEL_UNLOCK_AD_REQUIRED', 'Level unlock ke liye pehle ek rewarded ad dekhein.');
+      throw new ApiError(409, 'LEVEL_UNLOCK_AD_REQUIRED', 'Watch one rewarded ad first to unlock this level.');
     }
     await client.query(
       `INSERT INTO level_unlocks (id, user_id, engagement_id, from_level_id, to_level_id)

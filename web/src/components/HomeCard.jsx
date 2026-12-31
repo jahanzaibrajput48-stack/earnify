@@ -34,6 +34,7 @@ export function HomeCard({ post, onUpdate }) {
   const tapTimer = useRef(null);
   const cardRef = useRef(null);
   const completeLogged = useRef(false);
+  const viewLogged = useRef(false);
   const prevTimeRef = useRef(0);
   const { busy, toggle, toggleFollow, registerShare, setCommentCount } = usePostActions(post, onUpdate);
 
@@ -95,7 +96,37 @@ export function HomeCard({ post, onUpdate }) {
 
   useEffect(() => {
     completeLogged.current = false;
+    viewLogged.current = false;
     prevTimeRef.current = 0;
+  }, [post.id]);
+
+  // A Home card counts one real view once it has been mostly visible for a moment.
+  useEffect(() => {
+    const node = cardRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return undefined;
+    let timer = null;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+          if (!timer && !viewLogged.current) {
+            timer = window.setTimeout(() => {
+              timer = null;
+              if (viewLogged.current) return;
+              viewLogged.current = true;
+              api.post(`/posts/${post.id}/view`).catch(() => {});
+            }, 1500);
+          }
+        } else if (timer) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+      }
+    }, { threshold: [0.6] });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      if (timer) window.clearTimeout(timer);
+    };
   }, [post.id]);
 
   // Photo posts count as fully watched after 3 seconds on screen.

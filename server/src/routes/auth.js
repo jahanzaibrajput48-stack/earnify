@@ -24,6 +24,7 @@ import {
 } from '../services/firebase.js';
 import {
   ApiError,
+  emailKey,
   generateWalletAddress,
   h,
   hashOtp,
@@ -74,9 +75,9 @@ function pruneLoginFailures(nowMs) {
 
 const registerSchema = z.object({
   displayName: z.string().trim().min(2).max(60),
-  age: z.coerce.number().int('Age poora number hona chahiye.').min(18, 'Earnify sirf 18+ users ke liye hai.').max(120, 'Age sahi likhein.'),
+  age: z.coerce.number().int('Age must be a whole number.').min(18, 'Earnify is for 18+ users only.').max(120, 'Enter a valid age.'),
   agreeTerms: z.boolean().refine((value) => value === true, {
-    message: 'Terms & Conditions accept karna zaroori hai.',
+    message: 'You must accept the Terms & Conditions.',
   }),
   username: z.string().trim().min(3).max(24),
   email: z.string().trim().email().max(160),
@@ -261,22 +262,28 @@ router.post(
   h(async (req, res) => {
     const body = regOtpRequestSchema.parse(req.body);
     const email = body.email.toLowerCase();
+    const emailKeyValue = emailKey(email);
+    const signupIp = String(req.ip || '').replace(/^::ffff:/, '').slice(0, 64) || null;
     const username = normalizeUsername(body.username);
     if (!isValidUsername(username)) {
       throw new ApiError(400, 'INVALID_USERNAME', 'Use 3–24 lowercase letters, numbers or underscores.');
     }
     const { rows: existing } = await query(
-      `SELECT username, email FROM users WHERE username = $1 OR LOWER(email) = $2 LIMIT 1`,
-      [username, email],
+      `SELECT username, email FROM users
+       WHERE username = $1 OR LOWER(email) = $2 OR email_key = $3 LIMIT 1`,
+      [username, email, emailKeyValue],
     );
     if (existing[0]) {
       const field = existing[0].username === username ? 'username' : 'email';
-      throw new ApiError(409, 'ACCOUNT_EXISTS', `This ${field} is already registered.`);
+      const message = field === 'email'
+        ? 'This email is already registered (Gmail dots and +aliases are treated as the same address).'
+        : 'This username is already registered.';
+      throw new ApiError(409, 'ACCOUNT_EXISTS', message);
     }
     const { rows: recent } = await query(
       `SELECT created_at FROM pending_registrations
-       WHERE LOWER(email) = $1 ORDER BY created_at DESC LIMIT 1`,
-      [email],
+       WHERE email_key = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
+      [emailKeyValue, email],
     );
     if (recent[0]) {
       const elapsed = Date.now() - new Date(recent[0].created_at).getTime();
@@ -290,13 +297,14 @@ router.post(
     await withTx(async (client) => {
       await client.query(
         `UPDATE pending_registrations SET consumed_at = now()
-         WHERE LOWER(email) = $1 AND consumed_at IS NULL`,
-        [email],
+         WHERE (email_key = $1 OR LOWER(email) = $2) AND consumed_at IS NULL`,
+        [emailKeyValue, email],
       );
       await client.query(
-        `INSERT INTO pending_registrations (id, email, username, display_name, code_hash, expires_at)
-         VALUES ($1, $2, $3, $4, $5, now() + interval '10 minutes')`,
-        [id, email, username, body.displayName || '', hashOtp(id, code)],
+        `INSERT INTO pending_registrations
+           (id, email, email_key, signup_ip, username, display_name, code_hash, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now() + interval '10 minutes')`,
+        [id, email, emailKeyValue, signupIp, username, body.displayName || '', hashOtp(id, code)],
       );
     });
     if (config.otpDevMode) {
@@ -386,6 +394,8 @@ router.post(
     }
     assertDeliveryConfigured();
     const email = body.email.toLowerCase();
+    const emailKeyValue = emailKey(email);
+    const signupIp = String(req.ip || '').replace(/^::ffff:/, '').slice(0, 64) || null;
     const verifiedPath = Boolean(body.registrationToken);
     const mobileRaw = typeof body.mobile === 'string' ? body.mobile.replace(/[\s-]/g, '') : '';
     if (!verifiedPath && !mobileRaw) {
@@ -421,16 +431,20 @@ router.post(
 
     const { rows: existing } = await query(
       `SELECT username, email, mobile FROM users
-       WHERE username = $1 OR LOWER(email) = $2 OR ($3::text IS NOT NULL AND mobile = $3) LIMIT 1`,
-      [username, email, mobile],
+       WHERE username = $1 OR LOWER(email) = $2 OR email_key = $4
+          OR ($3::text IS NOT NULL AND mobile = $3) LIMIT 1`,
+      [username, email, mobile, emailKeyValue],
     );
     if (existing[0]) {
       const field = existing[0].username === username
         ? 'username'
-        : String(existing[0].email || '').toLowerCase() === email
+        : String(existing[0].email || '').toLowerCase() === email || emailKey(existing[0].email) === emailKeyValue
           ? 'email'
           : 'mobile';
-      throw new ApiError(409, 'ACCOUNT_EXISTS', `This ${field} is already registered.`);
+      const message = field === 'email'
+        ? 'This email is already registered (Gmail dots and +aliases are treated as the same address).'
+        : `This ${field} is already registered.`;
+      throw new ApiError(409, 'ACCOUNT_EXISTS', message);
     }
 
     assertStrongPassword(body.password);
@@ -445,8 +459,11 @@ router.post(
     if (body.referralCode) {
       const code = referralLookup(body.referralCode);
       if (code && code !== username && isValidUsername(code)) {
-        const { rows } = await query('SELECT id FROM users WHERE username = $1', [code]);
-        referrerId = rows[0]?.id || null;
+        const { rows } = await query('SELECT id, email_key, mobile FROM users WHERE username = $1', [code]);
+        const ref = rows[0];
+        const sameEmail = ref && (ref.email_key === emailKeyValue || emailKey(ref.email_key || '') === emailKeyValue);
+        const sameMobile = ref && mobile && ref.mobile && String(ref.mobile) === String(mobile);
+        if (ref && ref.id !== userId && !sameEmail && !sameMobile) referrerId = ref.id;
       }
     }
 
@@ -461,9 +478,9 @@ router.post(
         }
         await client.query(
           `INSERT INTO users
-            (id, username, email, mobile, password_hash, display_name, avatar_color,
+            (id, username, email, email_key, signup_ip, mobile, password_hash, display_name, avatar_color,
              account_type, role, level_id, xp, user_code, age, terms_accepted_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'USER',$9,0,$10,$11,now())`,
+           VALUES ($1,$2,$3,$12,$13,$4,$5,$6,$7,$8,'USER',$9,0,$10,$11,now())`,
           [
             userId,
             username,
@@ -476,6 +493,8 @@ router.post(
             levelRows[0]?.id || 1,
             userCode,
             body.age,
+            emailKeyValue,
+            signupIp,
           ],
         );
         await client.query('INSERT INTO user_settings (user_id) VALUES ($1)', [userId]);
@@ -513,9 +532,9 @@ router.post(
     await withTx(async (client) => {
       await client.query(
         `INSERT INTO users
-          (id, username, email, mobile, password_hash, display_name, avatar_color,
+          (id, username, email, email_key, signup_ip, mobile, password_hash, display_name, avatar_color,
            account_type, role, level_id, xp, user_code, age, terms_accepted_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'USER',$9,0,$10,$11,now())`,
+         VALUES ($1,$2,$3,$12,$13,$4,$5,$6,$7,$8,'USER',$9,0,$10,$11,now())`,
         [
           userId,
           username,
@@ -528,6 +547,8 @@ router.post(
           levelRows[0]?.id || 1,
           userCode,
           body.age,
+          emailKeyValue,
+          signupIp,
         ],
       );
       await client.query('INSERT INTO user_settings (user_id) VALUES ($1)', [userId]);
@@ -731,6 +752,7 @@ router.post(
         username: z.string().trim().min(1),
         channel: z.enum(['mobile', 'email']),
         destination: z.string().trim().min(5).max(160),
+        password: z.string().max(200).optional(),
       })
       .parse(req.body);
     const { rows } = await query('SELECT * FROM users WHERE username = $1', [
@@ -738,6 +760,10 @@ router.post(
     ]);
     const user = rows[0];
     if (!user || user.sentinel_role) throw new ApiError(404, 'USER_NOT_FOUND', 'Account not found.');
+    const passwordOk = body.password && user.password_hash ? await bcrypt.compare(body.password, user.password_hash) : false;
+    if (!passwordOk) {
+      throw new ApiError(401, 'INVALID_PASSWORD', 'Enter your account password to change this destination.');
+    }
     if (body.channel === 'mobile') assertMobileOtpEnabled();
     const alreadyVerified =
       body.channel === 'mobile' ? Boolean(user.mobile_verified_at) : Boolean(user.email_verified_at);
@@ -754,13 +780,14 @@ router.post(
       if (destination === user.email.toLowerCase()) {
         return res.json({ channel: 'email', destination: maskEmail(user.email), changed: false });
       }
+      const destKey = emailKey(destination);
       const { rows: dup } = await query(
-        'SELECT id FROM users WHERE LOWER(email) = $1 AND id <> $2',
-        [destination, user.id],
+        'SELECT id FROM users WHERE (LOWER(email) = $1 OR email_key = $3) AND id <> $2',
+        [destination, user.id, destKey],
       );
       if (dup[0]) throw new ApiError(409, 'EMAIL_TAKEN', 'That Gmail is already registered to another account.');
       await withTx(async (client) => {
-        await client.query('UPDATE users SET email = $2 WHERE id = $1', [user.id, destination]);
+        await client.query('UPDATE users SET email = $2, email_key = $3 WHERE id = $1', [user.id, destination, destKey]);
         await client.query(
           `UPDATE otp_verifications SET consumed_at = now()
            WHERE user_id = $1 AND channel = 'email' AND consumed_at IS NULL`,
@@ -1204,7 +1231,7 @@ router.post(
         res.set('Retry-After', String(Math.ceil(ADMIN_LOCK_MS / 1000)));
         throw new ApiError(429, 'ADMIN_LOCKED', 'Too many wrong attempts. Admin unlock is locked for 15 minutes.');
       }
-      throw new ApiError(401, 'ADMIN_PASSWORD_INVALID', `Galat admin password. ${left} attempt(s) left before a 15 minute lock.`);
+      throw new ApiError(401, 'ADMIN_PASSWORD_INVALID', `Wrong admin password. ${left} attempt(s) left before a 15 minute lock.`);
     }
     await query(
       `INSERT INTO admin_audit_logs (admin_id, action, target_type, target_id, ip)

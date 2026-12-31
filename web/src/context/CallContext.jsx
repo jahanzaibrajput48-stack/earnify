@@ -7,7 +7,7 @@ import { useApp } from './AppContext.jsx';
 const CallContext = createContext(null);
 
 const ICE_SERVERS = [
-  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
   { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
   { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
   { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
@@ -15,6 +15,66 @@ const ICE_SERVERS = [
 ];
 
 const RING_TIMEOUT_MS = 35000;
+const DISCONNECT_GRACE_MS = 12000;
+
+const AUDIO_CONSTRAINTS = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+  channelCount: 1,
+  sampleRate: 48000,
+};
+
+const HD_VIDEO_CONSTRAINTS = {
+  facingMode: 'user',
+  width: { ideal: 1280 },
+  height: { ideal: 720 },
+  frameRate: { ideal: 30, max: 30 },
+};
+
+async function acquireLocalMedia(kind) {
+  const video = kind === 'video';
+  try {
+    return await navigator.mediaDevices.getUserMedia(
+      video
+        ? { audio: AUDIO_CONSTRAINTS, video: HD_VIDEO_CONSTRAINTS }
+        : { audio: AUDIO_CONSTRAINTS, video: false },
+    );
+  } catch (error) {
+    if (error?.name !== 'OverconstrainedError' && error?.name !== 'TypeError') throw error;
+    return navigator.mediaDevices.getUserMedia(
+      video ? { audio: true, video: { facingMode: 'user' } } : { audio: true, video: false },
+    );
+  }
+}
+
+function tuneMediaSenders(pc, localStream, kind) {
+  const videoTrack = localStream.getVideoTracks()[0];
+  if (videoTrack) {
+    try { videoTrack.contentHint = 'motion'; } catch { /* optional */ }
+  }
+  const audioTrack = localStream.getAudioTracks()[0];
+  if (audioTrack) {
+    try { audioTrack.contentHint = 'speech'; } catch { /* optional */ }
+  }
+  for (const sender of pc.getSenders()) {
+    const track = sender.track;
+    if (!track) continue;
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+      if (track.kind === 'video') {
+        params.encodings[0].maxBitrate = kind === 'video' ? 1500000 : 900000;
+        params.encodings[0].maxFramerate = 30;
+        params.degradationPreference = 'balanced';
+      } else {
+        params.encodings[0].maxBitrate = 64000;
+      }
+      const applied = sender.setParameters(params);
+      if (applied?.catch) applied.catch(() => {});
+    } catch { /* older WebView */ }
+  }
+}
 
 function notifyCallUpdated() {
   try { window.dispatchEvent(new CustomEvent('earnify:call-updated')); } catch { /* ignore */ }
@@ -32,13 +92,13 @@ function formatDuration(totalSeconds) {
 function mediaErrorMessage(error, kind) {
   const name = error?.name || '';
   if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return `${kind === 'video' ? 'Camera/mic' : 'Mic'} permission deny hui — browser settings se allow karein.`;
+    return `${kind === 'video' ? 'Camera/mic' : 'Mic'} permission denied — allow it in your browser settings.`;
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-    return kind === 'video' ? 'Camera ya microphone device nahi mila.' : 'Microphone device nahi mila.';
+    return kind === 'video' ? 'No camera or microphone found.' : 'No microphone found.';
   }
-  if (name === 'NotReadableError') return 'Camera/mic kisi aur app me busy hai.';
-  return error?.message || 'Media access nahi mil saka.';
+  if (name === 'NotReadableError') return 'Camera/mic is busy in another app.';
+  return error?.message || 'Media access could not be granted.';
 }
 
 export function CallProvider({ children }) {
@@ -77,11 +137,13 @@ export function CallProvider({ children }) {
     sessionRef.current = null;
     if (session) {
       if (session.ringTimer) clearTimeout(session.ringTimer);
+      if (session.disconnectTimer) clearTimeout(session.disconnectTimer);
       const { pc, localStream } = session;
       if (pc) {
         pc.onicecandidate = null;
         pc.ontrack = null;
         pc.onconnectionstatechange = null;
+        pc.oniceconnectionstatechange = null;
         try { pc.close(); } catch { /* ignore */ }
       }
       try { localStream?.getTracks().forEach((track) => track.stop()); } catch { /* ignore */ }
@@ -105,8 +167,21 @@ export function CallProvider({ children }) {
     updateCall({ status: 'connected', startedAt: session.startedAt });
   };
 
+  const failConnection = (session, message) => {
+    if (sessionRef.current?.callId !== session.callId) return;
+    sendSignal({ type: 'call:hangup', callId: session.callId });
+    cleanupSession();
+    toastRef.current(message, 'error');
+  };
+
   const attachPcHandlers = (session) => {
     const { pc } = session;
+    const clearDisconnectTimer = () => {
+      if (session.disconnectTimer) {
+        clearTimeout(session.disconnectTimer);
+        session.disconnectTimer = null;
+      }
+    };
     pc.onicecandidate = (event) => {
       if (event.candidate) {
         sendSignal({
@@ -129,40 +204,50 @@ export function CallProvider({ children }) {
     pc.onconnectionstatechange = () => {
       if (sessionRef.current?.callId !== session.callId) return;
       if (pc.connectionState === 'connected') {
+        clearDisconnectTimer();
         markConnected(session);
+      } else if (pc.connectionState === 'disconnected') {
+        if (!session.disconnectTimer) {
+          session.disconnectTimer = window.setTimeout(() => {
+            session.disconnectTimer = null;
+            if (sessionRef.current?.callId === session.callId && pc.connectionState !== 'connected') {
+              failConnection(session, 'Call dropped — connection lost.');
+            }
+          }, DISCONNECT_GRACE_MS);
+        }
       } else if (pc.connectionState === 'failed') {
-        sendSignal({ type: 'call:hangup', callId: session.callId });
-        toastRef.current('Call connection fail ho gayi.', 'error');
-        cleanupSession();
+        failConnection(session, 'Call connection failed.');
       }
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (sessionRef.current?.callId !== session.callId) return;
+      if (pc.iceConnectionState === 'failed') failConnection(session, 'Call connection failed.');
     };
   };
 
   const startCall = useCallback(async (partner, kind = 'voice') => {
     if (busyRef.current) return;
     if (sessionRef.current || incomingRef.current) {
-      toastRef.current('Ek call already active hai.', 'info');
+      toastRef.current('A call is already active.', 'info');
       return;
     }
     const ws = wsRef.current;
     if (!ws || ws.readyState !== 1) {
-      toastRef.current('Chat connection ready nahi hai — ek second baad try karein.', 'error');
+      toastRef.current('Chat connection is not ready — try again in a second.', 'error');
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      toastRef.current('Is device par voice/video calls support nahi hain.', 'error');
+      toastRef.current('Voice/video calls are not supported on this device.', 'error');
       return;
     }
     if (!partner?.id || !partner?.username) {
-      toastRef.current('Partner load nahi hua — dobara try karein.', 'error');
+      toastRef.current('Could not load this contact — try again.', 'error');
       return;
     }
     busyRef.current = true;
     let localStream = null;
     try {
-      localStream = await navigator.mediaDevices.getUserMedia(
-        kind === 'video' ? { audio: true, video: { facingMode: 'user' } } : { audio: true, video: false },
-      );
+      localStream = await acquireLocalMedia(kind);
     } catch (error) {
       localStream?.getTracks().forEach((track) => track.stop());
       busyRef.current = false;
@@ -192,7 +277,7 @@ export function CallProvider({ children }) {
       localStream.getTracks().forEach((track) => track.stop());
       busyRef.current = false;
       notifyCallUpdated();
-      toastRef.current(`${peer.displayName} online nahi hai — missed call log ho gayi.`, 'info');
+      toastRef.current(`${peer.displayName} is offline — logged as a missed call.`, 'info');
       return;
     }
 
@@ -202,7 +287,7 @@ export function CallProvider({ children }) {
     } catch {
       localStream.getTracks().forEach((track) => track.stop());
       busyRef.current = false;
-      toastRef.current('WebRTC is device par supported nahi hai.', 'error');
+      toastRef.current('WebRTC is not supported on this device.', 'error');
       return;
     }
 
@@ -223,6 +308,7 @@ export function CallProvider({ children }) {
     sessionRef.current = session;
     attachPcHandlers(session);
     for (const track of localStream.getTracks()) pc.addTrack(track, localStream);
+    tuneMediaSenders(pc, localStream, kind);
 
     setCall({
       callId,
@@ -240,7 +326,7 @@ export function CallProvider({ children }) {
     session.ringTimer = setTimeout(() => {
       if (sessionRef.current?.callId !== callId) return;
       sendSignal({ type: 'call:cancel', callId, reason: 'missed' });
-      toastRef.current('Call ka jawab nahi aaya.', 'info');
+      toastRef.current('No answer.', 'info');
       cleanupSession();
     }, RING_TIMEOUT_MS);
 
@@ -256,11 +342,11 @@ export function CallProvider({ children }) {
       });
       if (!sent) {
         cleanupSession();
-        toastRef.current('Connection chala gaya — call cancel ho gayi.', 'error');
+        toastRef.current('Connection lost — call cancelled.', 'error');
       }
     } catch (error) {
       cleanupSession();
-      toastRef.current(error?.message || 'Call start nahi ho saki.', 'error');
+      toastRef.current(error?.message || 'Call could not start.', 'error');
     } finally {
       busyRef.current = false;
     }
@@ -283,14 +369,12 @@ export function CallProvider({ children }) {
     if (!navigator.mediaDevices?.getUserMedia) {
       busyRef.current = false;
       sendSignal({ type: 'call:reject', callId: pending.callId });
-      toastRef.current('Is device par voice/video calls support nahi hain.', 'error');
+      toastRef.current('Voice/video calls are not supported on this device.', 'error');
       return;
     }
     let localStream = null;
     try {
-      localStream = await navigator.mediaDevices.getUserMedia(
-        pending.kind === 'video' ? { audio: true, video: { facingMode: 'user' } } : { audio: true, video: false },
-      );
+      localStream = await acquireLocalMedia(pending.kind);
     } catch (error) {
       busyRef.current = false;
       sendSignal({ type: 'call:reject', callId: pending.callId });
@@ -304,7 +388,7 @@ export function CallProvider({ children }) {
       localStream.getTracks().forEach((track) => track.stop());
       busyRef.current = false;
       sendSignal({ type: 'call:reject', callId: pending.callId });
-      toastRef.current('WebRTC is device par supported nahi hai.', 'error');
+      toastRef.current('WebRTC is not supported on this device.', 'error');
       return;
     }
     const session = {
@@ -323,6 +407,7 @@ export function CallProvider({ children }) {
     sessionRef.current = session;
     attachPcHandlers(session);
     for (const track of localStream.getTracks()) pc.addTrack(track, localStream);
+    tuneMediaSenders(pc, localStream, pending.kind);
     setCall({
       callId: pending.callId,
       kind: pending.kind,
@@ -348,12 +433,12 @@ export function CallProvider({ children }) {
       });
       if (!sent) {
         cleanupSession();
-        toastRef.current('Connection chala gaya — call end ho gayi.', 'error');
+        toastRef.current('Connection lost — call ended.', 'error');
       }
     } catch (error) {
       sendSignal({ type: 'call:hangup', callId: pending.callId });
       cleanupSession();
-      toastRef.current(error?.message || 'Call accept nahi ho saki.', 'error');
+      toastRef.current(error?.message || 'Call could not be accepted.', 'error');
     } finally {
       busyRef.current = false;
     }
@@ -367,9 +452,7 @@ export function CallProvider({ children }) {
       if (pending) declineCall();
       return;
     }
-    if (session.startedAt) sendSignal({ type: 'call:hangup', callId: session.callId });
-    else if (session.outgoing) sendSignal({ type: 'call:cancel', callId: session.callId, reason: 'cancelled' });
-    else sendSignal({ type: 'call:reject', callId: session.callId });
+    sendSignal({ type: 'call:hangup', callId: session.callId });
     cleanupSession();
   }, [cleanupSession, declineCall, sendSignal]);
 
@@ -421,7 +504,7 @@ export function CallProvider({ children }) {
       } catch {
         sendSignal({ type: 'call:hangup', callId: msg.callId });
         cleanupSession();
-        toastRef.current('Call connect nahi ho saki.', 'error');
+        toastRef.current('Call could not connect.', 'error');
       }
       return;
     }
@@ -449,7 +532,7 @@ export function CallProvider({ children }) {
     }
     if (msg.type === 'call:reject') {
       if (session?.callId === msg.callId) {
-        toastRef.current(`${session.peer.displayName || 'User'} ne call decline kar di.`, 'info');
+        toastRef.current(`${session.peer.displayName || 'User'} declined the call.`, 'info');
         cleanupSession();
       }
       return;

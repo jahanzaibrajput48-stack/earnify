@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { handleBackStep } from '../lib/backNav.js';
 import { forgetAccount, loadAccounts, saveAccount } from '../lib/accounts.js';
 import {
   addNativeBackListener,
@@ -17,6 +18,8 @@ import {
 } from '../lib/nativeApp.js';
 
 const AppContext = createContext(null);
+const ROOT_BACK_PATHS = new Set(['/', '/reels', '/explore', '/messages', '/profile', '/live']);
+const DOUBLE_BACK_MS = 2000;
 
 const DEFAULT_PREFS = {
   theme: 'light',
@@ -82,6 +85,7 @@ export function AppProvider({ children }) {
   }, []);
 
   const toastRef = useRef(null);
+  const lastBackRef = useRef({ at: 0, path: '' });
   toastRef.current = (message, type, title) => toast(message, type, title);
 
   useEffect(() => {
@@ -125,12 +129,29 @@ export function AppProvider({ children }) {
     let sub = null;
     addNativeBackListener(({ canGoBack } = {}) => {
       const pathname = window.location.pathname;
-      if (pathname === '/' || pathname === '/reels' || pathname === '/live') {
+      if (handleBackStep()) {
+        lastBackRef.current = { at: 0, path: '' };
+        return;
+      }
+      const idx = window.history.state?.idx;
+      if (!ROOT_BACK_PATHS.has(pathname)) {
+        lastBackRef.current = { at: 0, path: '' };
+        if ((typeof idx === 'number' && idx > 0) || canGoBack) {
+          window.history.back();
+        } else {
+          navigateRef.current('/', { replace: true });
+        }
+        return;
+      }
+      const now = Date.now();
+      const last = lastBackRef.current;
+      if (last.path === pathname && now - last.at < DOUBLE_BACK_MS) {
+        lastBackRef.current = { at: 0, path: '' };
         exitNativeApp();
         return;
       }
-      if (canGoBack) window.history.back();
-      else navigateRef.current('/');
+      lastBackRef.current = { at: now, path: pathname };
+      toastRef.current?.('Press back again to exit', 'info');
     }).then((listener) => {
       if (disposed) listener?.remove?.();
       else sub = listener;
@@ -304,12 +325,12 @@ export function AppProvider({ children }) {
     try {
       const res = await enableNativePush();
       if (res.ok) {
-        toast('Notifications enable ho gaye — ab Test notification dabayein.', 'success');
+        toast('Notifications enabled — you can tap Test notification now.', 'success');
         requestNativePushRegistration();
       } else if (res.openedSettings) {
-        toast('Phone settings me Earnify ki notifications ON karein, phir app par wapas aayein.', 'info');
+        toast('Turn on Earnify notifications in phone Settings, then come back to the app.', 'info');
       } else {
-        toast('Notification permission nahi mili — dobara try karein.', 'error');
+        toast('Notification permission was not granted — try again.', 'error');
       }
       return res;
     } finally {
@@ -327,13 +348,13 @@ export function AppProvider({ children }) {
         tokens: Number(res.tokens || 0),
         configured: Boolean(res.configured),
       }));
-      if (!res.configured) toast('Server par push service configure nahi hai.', 'error');
-      else if (!res.tokens) toast('Ye device abhi register nahi — pehle Enable notifications dabayein.', 'error');
-      else if (res.sent > 0) toast('Test notification bhej di — phone par dekhein.', 'success');
-      else toast('Notification deliver nahi hui — phone ki notification settings check karein.', 'error');
+      if (!res.configured) toast('Push service is not configured on the server.', 'error');
+      else if (!res.tokens) toast('This device is not registered yet — tap Enable notifications first.', 'error');
+      else if (res.sent > 0) toast('Test notification sent — check your phone.', 'success');
+      else toast('Notification was not delivered — check your phone notification settings.', 'error');
       return res;
     } catch (error) {
-      toast(error.message || 'Test notification send nahi hui.', 'error');
+      toast(error.message || 'Test notification could not be sent.', 'error');
       return null;
     } finally {
       setPushBusy(false);
@@ -346,10 +367,20 @@ export function AppProvider({ children }) {
       return undefined;
     }
     let cancelled = false;
-    api.get('/platform')
-      .then((data) => { if (!cancelled) setPlatform(data.platform || null); })
-      .catch(() => {});
-    return () => { cancelled = true; };
+    const loadPlatform = () => {
+      api.get('/platform')
+        .then((data) => { if (!cancelled) setPlatform(data.platform || null); })
+        .catch(() => {});
+    };
+    loadPlatform();
+    const timer = window.setInterval(() => { if (!document.hidden) loadPlatform(); }, 25000);
+    const onVisible = () => { if (!document.hidden) loadPlatform(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [userId]);
 
   useEffect(() => {

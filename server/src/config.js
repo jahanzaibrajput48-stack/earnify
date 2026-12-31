@@ -4,11 +4,30 @@ import dotenv from 'dotenv';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const SERVER_ROOT = path.resolve(__dirname, '..');
-export const UPLOAD_DIR = path.resolve(SERVER_ROOT, process.env.UPLOAD_DIR || 'uploads');
 
 dotenv.config({ path: path.join(SERVER_ROOT, '.env') });
 
+export const UPLOAD_DIR = path.resolve(SERVER_ROOT, process.env.UPLOAD_DIR || 'uploads');
+
 const isProd = process.env.NODE_ENV === 'production';
+function normalizeSupabaseUrl(raw) {
+  let value = String(raw || '').trim().replace(/\/+$/, '');
+  if (!value) return '';
+  if (!/^https?:\/\//i.test(value)) {
+    value = value.includes('.') ? `https://${value}` : `https://${value}.supabase.co`;
+  }
+  try {
+    const url = new URL(value);
+    return `${url.protocol}//${url.host}`;
+  } catch {
+    return value.replace(/\/+$/, '');
+  }
+}
+const supabaseUrl = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+const supabaseKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+const storageDriver = String(
+  process.env.UPLOAD_DRIVER || (supabaseUrl && supabaseKey ? 'supabase' : 'disk'),
+).toLowerCase();
 
 export const config = {
   isProd,
@@ -59,4 +78,11 @@ export const config = {
   cookieName: 'earnify_token',
   admin2faCookieName: 'earnify_admin_2fa',
   adminPanelPassword: process.env.ADMIN_PANEL_PASSWORD || '',
+  storage: {
+    driver: storageDriver === 'supabase' ? 'supabase' : 'disk',
+    supabaseUrl,
+    supabaseKey,
+    bucket: (process.env.SUPABASE_BUCKET || 'earnify-uploads').trim(),
+    maxFileMb: Math.max(1, Number(process.env.SUPABASE_MAX_FILE_MB || 50)),
+  },
 };

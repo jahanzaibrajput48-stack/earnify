@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, Camera, LogOut, Mic, MicOff, RefreshCw, Timer, Trophy, Users, Volume2, Zap,
+  ArrowLeft, Camera, LogOut, Mic, MicOff, RefreshCw, Timer, Trophy, Users, Video, VideoOff, Volume2, Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
@@ -28,6 +28,7 @@ export function CollabStudio() {
   const guardRef = useRef(null);
   const mounted = useRef(true);
   const micOnRef = useRef(true);
+  const cameraOnRef = useRef(true);
   const flipBusyRef = useRef(false);
   const prevRaceStatus = useRef(null);
   const meRef = useRef(null);
@@ -40,6 +41,7 @@ export function CollabStudio() {
   const [error, setError] = useState(null);
   const [facing, setFacing] = useState('user');
   const [micOn, setMicOn] = useState(true);
+  const [cameraOn, setCameraOn] = useState(true);
   const [race, setRace] = useState(null);
   const [raceBusy, setRaceBusy] = useState(false);
   const [, setTick] = useState(0);
@@ -48,14 +50,14 @@ export function CollabStudio() {
     const prev = prevRaceStatus.current;
     const nextStatus = nextRace?.status || null;
     if (nextRace && nextStatus === 'active' && prev !== 'active') {
-      toast('Gift race shuru! 🏁 Viewers ab gift bhej rahe hain.', 'info');
+      toast('Gift race started! 🏁 Viewers can send gifts now.', 'info');
     } else if (nextRace && nextStatus === 'completed' && prev !== 'completed') {
       if (nextRace.winnerSide === 'opponent') {
-        toast(`🏆 Aap jeete! +${nextRace.transferEfy.toFixed(2)} EFY prize mila.`, 'success');
+        toast(`🏆 You won! +${nextRace.transferEfy.toFixed(2)} EFY prize added.`, 'success');
       } else if (nextRace.winnerSide === 'host') {
-        toast(`Race haar gaye — ${nextRace.transferEfy.toFixed(2)} EFY host ko gaya.`, 'info');
+        toast(`You lost the race — ${nextRace.transferEfy.toFixed(2)} EFY went to the host.`, 'info');
       } else {
-        toast('Gift race tie ho gayi — koi transfer nahi.', 'info');
+        toast('Gift race ended in a tie — no transfer.', 'info');
       }
     }
     prevRaceStatus.current = nextStatus;
@@ -69,11 +71,11 @@ export function CollabStudio() {
         if (!mounted.current) return;
         const joined = (data.cohosts || []).some((entry) => entry.user.id === data.me?.id);
         if (!joined) {
-          setBlocked('Aap is live ke co-host nahi hain. Pehle Home par invite accept karein.');
+          setBlocked('You are not a co-host in this live. Accept the invite from Home first.');
           return;
         }
         if (data.liveEnded) {
-          setBlocked('Host ki live end ho chuki hai.');
+          setBlocked('The host’s live has ended.');
           return;
         }
         setMe(data.me);
@@ -113,14 +115,15 @@ export function CollabStudio() {
         return;
       }
       stream.getAudioTracks().forEach((track) => { track.enabled = micOnRef.current; });
+      stream.getVideoTracks().forEach((track) => { track.enabled = cameraOnRef.current; });
       attachLocal(stream, achieved);
       setCameraReady(true);
       setStatus((value) => (value === 'starting' || value === 'error' ? 'ready' : value));
     } catch (err) {
       if (!mounted.current) return;
       setError(err?.name === 'NotAllowedError' || err?.name === 'SecurityError'
-        ? 'Camera permission allowed nahi hai. Browser me camera/mic allow karein.'
-        : 'Camera start nahi ho saka — dobara try karein.');
+        ? 'Camera permission is not allowed. Allow camera/mic in your browser.'
+        : 'Camera could not start — try again.');
       setStatus('error');
     }
   }, [attachLocal]);
@@ -201,7 +204,7 @@ export function CollabStudio() {
     try {
       await api.delete(`/live/${id}/cohost`);
     } catch { /* already removed */ }
-    toast('Collab se nikal gaye.', 'info');
+    toast('You left the collab.', 'info');
     navigate(`/live/${id}`);
   }, [id, navigate, toast]);
 
@@ -222,6 +225,7 @@ export function CollabStudio() {
         return;
       }
       stream.getAudioTracks().forEach((track) => { track.enabled = micOnRef.current; });
+      stream.getVideoTracks().forEach((track) => { track.enabled = cameraOnRef.current; });
       ctrlRef.current?.replaceLocalStream?.(stream);
       attachLocal(stream, achieved);
       if (ctrlRef.current) {
@@ -233,15 +237,16 @@ export function CollabStudio() {
       try {
         const { stream, facing: achieved } = await openCameraStream(currentSide);
         stream.getAudioTracks().forEach((track) => { track.enabled = micOnRef.current; });
+        stream.getVideoTracks().forEach((track) => { track.enabled = cameraOnRef.current; });
         ctrlRef.current?.replaceLocalStream?.(stream);
         attachLocal(stream, achieved);
         if (ctrlRef.current) {
           try { guardRef.current?.(); } catch { /* ignore */ }
           guardRef.current = startLiveGuard(String(id), stream, 'cohost');
         }
-        toast('Is device par dusra camera nahi mila.', 'info');
+        toast('No second camera found on this device.', 'info');
       } catch {
-        toast('Camera flip nahi ho saka — dobara try karein.', 'error');
+        toast('Camera flip failed — try again.', 'error');
       }
     } finally {
       flipBusyRef.current = false;
@@ -255,13 +260,20 @@ export function CollabStudio() {
     streamRef.current?.getAudioTracks().forEach((track) => { track.enabled = next; });
   };
 
+  const toggleCamera = () => {
+    const next = !cameraOn;
+    cameraOnRef.current = next;
+    setCameraOn(next);
+    streamRef.current?.getVideoTracks().forEach((track) => { track.enabled = next; });
+  };
+
   const respondRace = async (action) => {
     if (raceBusy) return;
     setRaceBusy(true);
     try {
       const res = await api.post(`/live/${id}/race/${action}`);
       applyRace(res.race ?? null);
-      if (action === 'accept') toast('Gift race accept — viewers gift bhej sakte hain! 🔥', 'success');
+      if (action === 'accept') toast('Gift race accepted — viewers can send gifts now! 🔥', 'success');
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -303,7 +315,7 @@ export function CollabStudio() {
         )}
         {status === 'tap' && (
           <button type="button" className="cs-tap" onClick={() => ctrlRef.current?.enableSound?.()}>
-            Tap karein — host ki awaz chalane ke liye
+            Tap to play the host&apos;s audio
           </button>
         )}
         {status === 'live' && (
@@ -317,13 +329,15 @@ export function CollabStudio() {
           playsInline
           muted
         />
-        <span className="cs-local-tag">{micOn ? 'You' : 'You · muted'}</span>
+        <span className="cs-local-tag">
+          {cameraOn ? (micOn ? 'You' : 'You · muted') : (micOn ? 'You · camera off' : 'You · muted · camera off')}
+        </span>
 
         {showOverlay && (
           <div className="cs-overlay">
-            {status === 'starting' && <span>Camera start ho raha hai…</span>}
-            {status === 'joining' && <span>Host se video call connect ho rahi hai…</span>}
-            {status === 'waiting-host' && <span>Host offline hai — reconnect ka intezar…</span>}
+            {status === 'starting' && <span>Starting camera…</span>}
+            {status === 'joining' && <span>Connecting the video call with the host…</span>}
+            {status === 'waiting-host' && <span>The host is offline — waiting to reconnect…</span>}
             {status === 'ended' && (
               <>
                 <strong>Live ended</strong>
@@ -332,11 +346,11 @@ export function CollabStudio() {
             )}
             {status === 'removed' && (
               <>
-                <strong>Aap ko co-host se hata diya gaya.</strong>
+                <strong>You were removed as a co-host.</strong>
                 <button type="button" className="btn" onClick={() => navigate(`/live/${id}`)}>Live room</button>
               </>
             )}
-            {status === 'unsupported' && <span>Is browser me video call support nahi hai — Chrome use karein.</span>}
+            {status === 'unsupported' && <span>Video calls are not supported in this browser — use Chrome.</span>}
           </div>
         )}
       </div>
@@ -365,6 +379,15 @@ export function CollabStudio() {
         </button>
         <button
           type="button"
+          className={cx('gl-rail-btn', !cameraOn && 'is-off')}
+          onClick={toggleCamera}
+          disabled={!cameraReady || status === 'starting'}
+        >
+          <span className="gl-rail-icon">{cameraOn ? <Video size={18} /> : <VideoOff size={18} />}</span>
+          {cameraOn ? 'Camera on' : 'Camera off'}
+        </button>
+        <button
+          type="button"
           className={cx('gl-rail-btn', !micOn && 'is-off')}
           onClick={toggleMic}
           disabled={status === 'starting'}
@@ -381,14 +404,14 @@ export function CollabStudio() {
       <div className="gl-bottom">
         <div className="lr-collab-host">
           <Users size={13} />
-          <span>{host ? <><strong>@{host.username}</strong> ke sath live video call</> : 'Invite accept ho gayi'}</span>
+          <span>{host ? <><strong>@{host.username}</strong> · live video call</> : 'Invite accepted'}</span>
         </div>
 
         {race?.status === 'pending' && racePendingForMe && (
           <div className="cs-race is-pending">
             <span className="cs-race-title"><Zap size={13} /> Gift Race invite</span>
             <span className="cs-race-sub">
-              @{race.host?.user?.username} ne {race.durationSeconds} sec ki gifting race offer ki hai — jeetne wale ko haare hue ki side ke total ka 50% milega.
+              @{race.host?.user?.username} offered a {race.durationSeconds} sec gifting race — the winner gets 50% of the losing side’s total.
             </span>
             <div className="cs-race-actions">
               <button type="button" className="btn btn-primary" disabled={raceBusy} onClick={() => respondRace('accept')}>
@@ -403,7 +426,7 @@ export function CollabStudio() {
         {race?.status === 'pending' && !racePendingForMe && (
           <div className="cs-race is-pending">
             <span className="cs-race-title"><Zap size={13} /> Gift Race</span>
-            <span className="cs-race-sub">Race invite pending hai — opponent ke accept ka intezar…</span>
+            <span className="cs-race-sub">Race invite pending — waiting for the opponent to accept…</span>
           </div>
         )}
         {raceActive && (
@@ -430,8 +453,8 @@ export function CollabStudio() {
             <span className="cs-race-title"><Trophy size={13} /> Gift Race result</span>
             <span className="cs-race-sub">
               {race.winnerSide === 'tie' || !race.winnerSide
-                ? 'Tie ho gayi — koi transfer nahi hua.'
-                : `@${race.winner?.username} jeete ${race.winnerTotalEfy.toFixed(2)} vs ${race.loserTotalEfy.toFixed(2)} — transfer ${race.transferEfy.toFixed(2)} EFY`}
+                ? 'Tie — no transfer.'
+                : `@${race.winner?.username} won ${race.winnerTotalEfy.toFixed(2)} vs ${race.loserTotalEfy.toFixed(2)} — transfer ${race.transferEfy.toFixed(2)} EFY`}
             </span>
           </div>
         )}
@@ -443,17 +466,17 @@ export function CollabStudio() {
         )}
         {inCall && (
           <span className="gl-note">
-            Two-way video call: host aapko dekh aur sun sakta hai, aap host ko. Aap ki camera viewers ko bhi live dikhti hai.
+            Two-way video call: the host can see and hear you, and you can see the host. Your camera is also shown live to viewers.
           </span>
         )}
-        {status === 'starting' && <span className="gl-note">Camera start ho raha hai…</span>}
+        {status === 'starting' && <span className="gl-note">Starting camera…</span>}
       </div>
 
       {status === 'error' && (
         <div className="gl-error-overlay">
           <div className="gl-error-card">
             <Camera size={26} />
-            <strong>Kuch masla hua</strong>
+            <strong>Something went wrong</strong>
             <span>{error}</span>
             <div className="gl-error-actions">
               <button type="button" className="btn btn-primary" onClick={() => openCamera(facing)}>Retry camera</button>

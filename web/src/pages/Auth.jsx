@@ -287,6 +287,7 @@ export function Auth() {
         username: otpUser,
         channel: 'email',
         destination: value,
+        password: form.password || '',
       });
       setOtpEmail((current) => ({ ...current, destination: data.destination, devCode: null, verified: false }));
       setDigits(['', '', '', '', '', '']);
@@ -322,7 +323,7 @@ export function Auth() {
       }
       const ageValue = Number(form.age);
       if (!Number.isInteger(ageValue) || ageValue < 18 || ageValue > 120) {
-        setError('Earnify sirf 18+ users ke liye hai. Apni age 18 ya us se zyada likhein.');
+        setError('Earnify is for 18+ users only. Enter an age of 18 or above.');
         return false;
       }
       return true;
@@ -769,7 +770,7 @@ export function Auth() {
             </div>
             <div className="auth-card-head">
               <h2>Reset your password.</h2>
-              <p>Apna username ya Gmail daalein — hum account ki Gmail par 6-digit code bhejenge.</p>
+              <p>Enter your username or Gmail — we will send a 6-digit code to the account’s Gmail.</p>
             </div>
             <form
               onSubmit={(event) => { event.preventDefault(); requestReset(resetUser); }}
@@ -1251,7 +1252,7 @@ export function Auth() {
                       placeholder="e.g. 22"
                       required
                     />
-                    <span className="field-note">Earnify sirf 18+ users ke liye hai. Age 18 se kam hone par account nahi banega.</span>
+                    <span className="field-note">Earnify is for 18+ users only. Accounts under 18 cannot be created.</span>
                   </div>
                 </div>
               )}
@@ -1476,12 +1477,12 @@ export function Auth() {
                   <label className={cx('reg-agree', !agree && 'is-required')}>
                     <input type="checkbox" checked={agree} onChange={(event) => setAgree(event.target.checked)} required />
                     <span>
-                      <strong>Terms &amp; Conditions zaroori hain:</strong> I accept the Earnify <Link to="/terms">Terms of Service</Link>, <Link to="/privacy">Privacy Policy</Link>, <Link to="/cookies">Cookie &amp; Ads Policy</Link> and <Link to="/guidelines">Community Guidelines</Link>. EarnCoin balances are sandbox EFY.
+                      <strong>Terms &amp; Conditions are required:</strong> I accept the Earnify <Link to="/terms">Terms of Service</Link>, <Link to="/privacy">Privacy Policy</Link>, <Link to="/cookies">Cookie &amp; Ads Policy</Link> and <Link to="/guidelines">Community Guidelines</Link>. EarnCoin balances are sandbox EFY.
                     </span>
                   </label>
                   {!agree && (
                     <span className="field-status invalid">
-                      <AlertCircle size={11} /> Aage barhne ke liye Terms &amp; Conditions box par tick karein.
+                      <AlertCircle size={11} /> Tick the Terms &amp; Conditions box to continue.
                     </span>
                   )}
                 </div>

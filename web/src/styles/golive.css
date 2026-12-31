@@ -44,6 +44,14 @@
   gap: 6px;
   margin-bottom: 2px;
 }
+.gl-wall-row {
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.gl-wall-row::-webkit-scrollbar { display: none; }
+.gl-wall-row .gl-ratio-label,
+.gl-wall-row .gl-ratio-chip { flex: 0 0 auto; }
 .gl-ratio-label {
   font-size: 9.5px;
   font-weight: 700;

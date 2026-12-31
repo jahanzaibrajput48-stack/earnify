@@ -122,6 +122,7 @@ export function mapAd(row, engagement = null, feePercent = 0, timerSeconds = nul
     budgetCap: row.budget_cap,
     spend: row.spend,
     status: row.status,
+    network: row.network || null,
     engagementId: engagement?.id || null,
   };
 }

@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, Coins, Crown, Eye, Flame, Gift, Heart, Maximize, Mic, MicOff, Minimize, Radio, Ratio, RotateCw,
+  ArrowLeft, Coins, Crown, Eye, Flame, Gem, Gift, Heart, Image as ImageIcon, Maximize, Mic, MicOff, Minimize, Radio, Ratio, RotateCw,
   Search, Send, SlidersHorizontal, Smartphone, Sparkles, Square, SwitchCamera, Timer, Trophy, UserMinus,
-  UserPlus, Users, Volume2, Wrench, X, Zap,
+  UserPlus, Users, Video, VideoOff, Volume2, Wrench, X, Zap,
 } from 'lucide-react';
 import { Avatar } from '../components/Avatar.jsx';
+import { FeedAdReel } from '../components/FeedAdReel.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
-import { cx, formatNumber } from '../lib/format.js';
+import { cx, formatEfy, formatNumber } from '../lib/format.js';
 import { fetchLenses, findLens, getCachedLenses } from '../lib/lenses.js';
+import { fetchWallpapers, findWallpaper, getCachedWallpapers } from '../lib/wallpapers.js';
 import {
   attachLiveViewer, liveSession, stopHostBroadcast, subscribeCohostStreams, subscribeRaceEvents,
 } from '../lib/liveStream.js';
@@ -29,7 +31,7 @@ function timeLeft(endsAt) {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
-function GiftFeed({ items }) {
+function GiftFeed({ items, onThank }) {
   return (
     <div className="lr-feed" aria-live="polite">
       {items.slice(0, 2).reverse().map((gift) => (
@@ -39,11 +41,28 @@ function GiftFeed({ items }) {
             <strong>{gift.sender.displayName}</strong>
             {gift.quantity > 1 ? <em>× {gift.quantity}</em> : null} sent {gift.giftName}
           </span>
+          {onThank && (
+            <button type="button" className="lr-feed-thanks" onClick={() => onThank(gift)}>
+              Say thanks
+            </button>
+          )}
         </div>
       ))}
     </div>
   );
 }
+
+const AD_COPY = {
+  quota_reached: 'Today’s rewarded-ad limit is done — try again tomorrow.',
+  no_ads: 'No rewarded ad is available right now. Try again shortly.',
+  phase1_off: 'Rewarded ads are currently turned off.',
+  phase2_off: 'Rewarded ads are currently turned off.',
+  reels_ads_off: 'Reels ads are currently turned off.',
+  ad_gap_off: 'Ad gap is currently turned off.',
+  circle_ad_off: 'The reward coin ad is currently turned off.',
+  timer_ads_off: 'Timer ads are currently turned off.',
+  load_failed: 'Ad could not load — check your connection and try again.',
+};
 
 const SUPER_PRESETS = [10, 25, 50, 100, 500];
 const RACE_DURATIONS = [60, 120, 180, 300, 600];
@@ -122,18 +141,24 @@ function CoHostTile({ stream, fallbackUrl, user, canUnmute }) {
 export function LiveRoom() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { toast } = useApp();
+  const { toast, platform } = useApp();
+  const cameraAllowed = platform?.liveCameraEnabled !== false;
+  const micAllowed = platform?.liveMicEnabled !== false;
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [giftOpen, setGiftOpen] = useState(false);
   const [challengeOpen, setChallengeOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [lenses, setLenses] = useState(() => getCachedLenses());
+  const [wallpapers, setWallpapers] = useState(() => getCachedWallpapers());
 
   useEffect(() => {
     let alive = true;
     fetchLenses().then((list) => {
       if (alive) setLenses(list);
+    }).catch(() => {});
+    fetchWallpapers().then((list) => {
+      if (alive) setWallpapers(list);
     }).catch(() => {});
     return () => { alive = false; };
   }, []);
@@ -142,6 +167,10 @@ export function LiveRoom() {
   const [hostStats, setHostStats] = useState(null);
   const [catalog, setCatalog] = useState([]);
   const [balance, setBalance] = useState('0');
+  const [diamondBalance, setDiamondBalance] = useState('0');
+  const [diamondGiftsOn, setDiamondGiftsOn] = useState(false);
+  const [giftTab, setGiftTab] = useState('efy');
+  const [diamondTopUp, setDiamondTopUp] = useState(null);
   const [quantity, setQuantity] = useState(1);
   const [sending, setSending] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -166,7 +195,18 @@ export function LiveRoom() {
   const [collabPulseId, setCollabPulseId] = useState(null);
   const [collabLeaving, setCollabLeaving] = useState({});
   const [collabNotice, setCollabNotice] = useState(null);
-  const [hostMedia, setHostMedia] = useState({ micOn: true, facing: 'user', cameraBusy: false });
+  const [hasSentGift, setHasSentGift] = useState(false);
+  const [firstGiftBonusEfy, setFirstGiftBonusEfy] = useState(30);
+  const [giftCallout, setGiftCallout] = useState(null);
+  const [adOpen, setAdOpen] = useState(false);
+  const [hostMedia, setHostMedia] = useState(() => ({
+    micOn: micAllowed,
+    facing: 'user',
+    cameraBusy: false,
+    cameraOn: cameraAllowed,
+    wallpaper: findWallpaper(getCachedWallpapers(), 'midnight').key,
+  }));
+  const [wallpapersOpen, setWallpapersOpen] = useState(false);
   const [viewMode, setViewMode] = useState(() => {
     try { return localStorage.getItem('earnify.liveViewMode') || 'auto'; } catch { return 'auto'; }
   });
@@ -206,6 +246,20 @@ export function LiveRoom() {
   const [, setRaceTick] = useState(0);
   const prevRaceRef = useRef(null);
   const raceInitRef = useRef(false);
+  const giftCalloutTimer = useRef(null);
+
+  const showGiftCallout = useCallback((gift) => {
+    if (!gift?.id) return;
+    setGiftCallout(gift);
+    if (giftCalloutTimer.current) window.clearTimeout(giftCalloutTimer.current);
+    giftCalloutTimer.current = window.setTimeout(() => {
+      if (mounted.current) setGiftCallout(null);
+    }, 2800);
+  }, []);
+
+  useEffect(() => () => {
+    if (giftCalloutTimer.current) window.clearTimeout(giftCalloutTimer.current);
+  }, []);
 
   const applyRace = useCallback((nextRace) => {
     const prev = prevRaceRef.current;
@@ -213,14 +267,14 @@ export function LiveRoom() {
     const nextStatus = nextRace?.status || null;
     const sameRace = (prev?.id || null) === (nextRace?.id || null);
     if (nextRace && nextStatus === 'active' && (!sameRace || prevStatus !== 'active')) {
-      toast('Gift Race shuru! Viewers ab dono sides ko gift bhej sakte hain 🏁', 'info');
+      toast('Gift Race started! Viewers can now send gifts to both sides 🏁', 'info');
     }
     if (nextRace && nextStatus === 'completed' && (!sameRace || prevStatus !== 'completed')) {
       setRaceResult(nextRace);
       if (nextRace.winnerSide === 'tie' || !nextRace.winnerSide) {
-        toast('Gift Race tie ho gayi — koi transfer nahi.', 'info');
+        toast('Gift Race ended in a tie — no transfer.', 'info');
       } else {
-        toast(`🏆 @${nextRace.winner?.username} ne Gift Race jeeti! +${Number(nextRace.transferEfy).toFixed(2)} EFY`, 'success');
+        toast(`🏆 @${nextRace.winner?.username} won the Gift Race! +${Number(nextRace.transferEfy).toFixed(2)} EFY`, 'success');
       }
     }
     prevRaceRef.current = nextRace || null;
@@ -235,7 +289,8 @@ export function LiveRoom() {
       if (!mounted.current) return;
       setData(next);
       setLiveViewers(next.viewers);
-      setBalance(next.balance);
+      if (next.balance != null) setBalance(next.balance);
+      if (next.diamondBalance != null) setDiamondBalance(next.diamondBalance);
       setLikes((current) => Math.max(current, Number(next.post?.liveLikes || 0)));
       const prev = dataRef.current;
       if (prev?.challenge?.status === 'active' && next.challenge?.status === 'completed') {
@@ -272,7 +327,13 @@ export function LiveRoom() {
       load(true);
     }, 1000);
     api.get('/live/gifts').then((res) => {
-      if (mounted.current) setCatalog(res.items || []);
+      if (!mounted.current) return;
+      setCatalog(res.items || []);
+      setDiamondGiftsOn(res.diamondEnabled !== false && res.diamondGiftingEnabled !== false);
+      setHasSentGift(Boolean(res.hasSentGift));
+      if (res.balance != null) setBalance(res.balance);
+      if (res.diamondBalance != null) setDiamondBalance(res.diamondBalance);
+      if (res.firstGiftBonusEfy != null) setFirstGiftBonusEfy(Number(res.firstGiftBonusEfy) || 0);
     }).catch(() => {});
     return () => {
       mounted.current = false;
@@ -337,12 +398,14 @@ export function LiveRoom() {
       },
       onGift: (gift) => {
         if (!mounted.current || !gift?.id) return;
+        showGiftCallout(gift);
         setData((current) => {
           if (!current) return current;
           const gifts = current.gifts || [];
           if (gifts.some((g) => g.id === gift.id)) return current;
           const amount = Number(gift.priceEfy) || 0;
-          const challenge = current.challenge?.status === 'active'
+          const isDiamondGift = gift.currency === 'diamond';
+          const challenge = !isDiamondGift && current.challenge?.status === 'active'
             ? { ...current.challenge, progressEfy: Number(current.challenge.progressEfy || 0) + amount }
             : current.challenge;
           return {
@@ -350,7 +413,8 @@ export function LiveRoom() {
             gifts: [gift, ...gifts].slice(0, 30),
             totals: {
               count: Number(current.totals?.count || 0) + 1,
-              efy: Number(current.totals?.efy || 0) + amount,
+              efy: Number(current.totals?.efy || 0) + (isDiamondGift ? 0 : amount),
+              diamond: Number(current.totals?.diamond || 0) + (isDiamondGift ? amount : 0),
             },
             challenge,
           };
@@ -368,7 +432,7 @@ export function LiveRoom() {
       setLiveViewers(null);
       try { controller?.cleanup?.(); } catch { /* ignore */ }
     };
-  }, [id, data?.post?.id, data?.post?.videoUrl, data?.isHost, data?.liveEnded, applyRace]);
+  }, [id, data?.post?.id, data?.post?.videoUrl, data?.isHost, data?.liveEnded, applyRace, showGiftCallout]);
 
   // Track the real video frame dimensions (host rotation / camera switch changes
   // them). Viewers use this for the vertical/landscape toggle, and the host gets
@@ -479,12 +543,20 @@ export function LiveRoom() {
   }
 
   const toggleHostMic = () => {
+    if (!micAllowed) {
+      toast('Microphone is disabled by admin right now.', 'info');
+      return;
+    }
     const next = liveSession.toggleHostMic?.();
     if (next === undefined) return;
     setHostMedia((m) => ({ ...m, micOn: Boolean(next) }));
   };
 
   const switchHostCamera = async () => {
+    if (!cameraAllowed) {
+      toast('Camera is disabled by admin right now.', 'info');
+      return;
+    }
     if (hostMedia.cameraBusy || !liveSession.switchHostCamera) return;
     setHostMedia((m) => ({ ...m, cameraBusy: true }));
     try {
@@ -497,8 +569,32 @@ export function LiveRoom() {
       }
     } catch (err) {
       setHostMedia((m) => ({ ...m, cameraBusy: false }));
-      toast(err?.message || 'Camera switch nahi ho saka', 'error');
+      toast(err?.message || 'Could not switch camera', 'error');
     }
+  };
+
+  const toggleHostCamera = async () => {
+    if (!cameraAllowed) {
+      toast('Camera is disabled by admin right now.', 'info');
+      return;
+    }
+    if (hostMedia.cameraBusy || !liveSession.setHostCamera) return;
+    setHostMedia((m) => ({ ...m, cameraBusy: true }));
+    try {
+      const next = await liveSession.setHostCamera(!hostMedia.cameraOn);
+      setHostMedia((m) => ({ ...m, cameraOn: Boolean(next), cameraBusy: false }));
+      if (next) setWallpapersOpen(false);
+      toast(next ? 'Camera on' : 'Camera off — voice live with wallpaper', 'info');
+    } catch (err) {
+      setHostMedia((m) => ({ ...m, cameraBusy: false }));
+      toast(err?.message || 'Camera could not switch', 'error');
+    }
+  };
+
+  const chooseWallpaper = (key) => {
+    if (!liveSession.setHostWallpaper) return;
+    const next = liveSession.setHostWallpaper(key);
+    setHostMedia((m) => ({ ...m, wallpaper: next || key }));
   };
 
   const sendLike = () => {
@@ -513,19 +609,58 @@ export function LiveRoom() {
 
   const sendGift = async (gift) => {
     if (sending || busy || data?.liveEnded) return;
+    const isDiamondGift = gift.currency === 'diamond';
+    if (isDiamondGift) {
+      if (race?.status === 'active') {
+        toast('Diamond gifts are paused during a Gift Race.', 'info');
+        return;
+      }
+      const cost = Number(gift.priceEfy || 0) * quantity;
+      if (Number(diamondBalance || 0) < cost) {
+        setDiamondTopUp({
+          name: gift.name,
+          emoji: gift.emoji,
+          cost,
+          balance: Number(diamondBalance || 0),
+        });
+        return;
+      }
+    }
     setSending(gift.id);
     try {
-      const side = race?.status === 'active' ? giftSide : undefined;
+      const side = race?.status === 'active' && !isDiamondGift ? giftSide : undefined;
       const res = await api.post(`/live/${id}/gift`, { giftId: gift.id, quantity, ...(side ? { side } : {}) });
-      setBalance(res.balance);
+      if (res.currency === 'diamond') {
+        if (res.diamondBalance != null) setDiamondBalance(res.diamondBalance);
+      } else {
+        if (res.balance != null) setBalance(res.balance);
+        setHasSentGift(true);
+      }
+      if (res.gift) showGiftCallout(res.gift);
       if (res.race) applyRace(res.race);
       const sideLabel = side === 'opponent' && race?.opponent?.user ? ` → @${race.opponent.user.username}` : '';
       toast(`${gift.emoji} ${gift.name} × ${quantity} sent${sideLabel}`, 'success');
+      if (res.firstGiftBonus) toast(`🎁 First gift bonus: +${formatEfy(res.firstGiftBonus)} EFY`, 'success');
       await load(true);
     } catch (err) {
       toast(err.message, 'error');
     } finally {
       setSending(null);
+    }
+  };
+
+  const thankSender = async (gift) => {
+    if (chatBusy || dataRef.current?.liveEnded || !gift?.sender?.username) return;
+    setChatBusy(true);
+    try {
+      const body = `Thank you @${gift.sender.username} for the ${gift.giftName}! ${gift.emoji || '🎁'}`;
+      const res = await api.post(`/live/${id}/message`, { body });
+      stickBottom.current = true;
+      setData((current) => (current ? { ...current, messages: [...(current.messages || []), res.message] } : current));
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      setChatBusy(false);
     }
   };
 
@@ -635,7 +770,7 @@ export function LiveRoom() {
       const res = await api.post(`/live/${id}/invite`, { userId: user.id });
       setCollabInvites((current) => [res.invite, ...current.filter((item) => item.user.id !== user.id)]);
       pulseCollab(user.id);
-      toast(`Invite bhej diya @${user.username} ko`, 'success');
+      toast(`Invite sent to @${user.username}`, 'success');
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -667,7 +802,7 @@ export function LiveRoom() {
         setCollabCohosts((current) => current.filter((item) => item.user.id !== user.id));
         setCollabInvites((current) => current.filter((item) => item.user.id !== user.id || item.status !== 'accepted'));
       });
-      toast(`@${user.username} ko co-host se hata diya`, 'info');
+      toast(`@${user.username} removed as co-host`, 'info');
       await load(true);
     } catch (err) {
       toast(err.message, 'error');
@@ -680,7 +815,7 @@ export function LiveRoom() {
     if (chatBusy || data?.liveEnded) return;
     const amount = Number(superAmount);
     if (!(amount >= 5)) {
-      toast('Super Chat kam az kam 5 EFY ka hota hai.', 'error');
+      toast('Super Chat must be at least 5 EFY.', 'error');
       return;
     }
     setChatBusy(true);
@@ -735,14 +870,14 @@ export function LiveRoom() {
     const cohostList = data?.cohosts || [];
     const opponentId = raceOpponentId || cohostList[0]?.user.id;
     if (!opponentId) {
-      toast('Gift Race ke liye pehle co-host join karayein.', 'error');
+      toast('A co-host must join before starting a Gift Race.', 'error');
       return;
     }
     setRaceBusy(true);
     try {
       const res = await api.post(`/live/${id}/race`, { durationSeconds: raceDuration, opponentId });
       applyRace(res.race);
-      toast(`Gift Race invite @${res.race.opponent.user.username} ko bhej diya 🏁`, 'success');
+      toast(`Gift Race invite sent to @${res.race.opponent.user.username} 🏁`, 'success');
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -756,7 +891,7 @@ export function LiveRoom() {
     try {
       const res = await api.delete(`/live/${id}/race`);
       applyRace(res.race ?? null);
-      toast(race?.status === 'active' ? 'Gift Race end & settle ho gayi.' : 'Gift Race invite cancel ho gaya.', 'info');
+      toast(race?.status === 'active' ? 'Gift Race ended and settled.' : 'Gift Race invite cancelled.', 'info');
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -766,6 +901,7 @@ export function LiveRoom() {
 
   const openGiftFor = (side) => {
     setGiftSide(side);
+    setGiftTab('efy');
     setGiftOpen(true);
   };
 
@@ -797,6 +933,10 @@ export function LiveRoom() {
   useEffect(() => {
     const onKey = (event) => {
       if (event.key !== 'Escape') return;
+      if (diamondTopUp) {
+        setDiamondTopUp(null);
+        return;
+      }
       if (giftOpen || challengeOpen || filterOpen || boardOpen || superOpen || collabOpen || toolsOpen) {
         setGiftOpen(false);
         setChallengeOpen(false);
@@ -811,7 +951,11 @@ export function LiveRoom() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [giftOpen, challengeOpen, filterOpen, boardOpen, superOpen, collabOpen, toolsOpen, navigate]);
+  }, [giftOpen, challengeOpen, filterOpen, boardOpen, superOpen, collabOpen, toolsOpen, diamondTopUp, navigate]);
+
+  useEffect(() => {
+    if (!diamondGiftsOn && giftTab === 'diamond') setGiftTab('efy');
+  }, [diamondGiftsOn, giftTab]);
 
   useEffect(() => {
     if (!toolsOpen) return undefined;
@@ -861,7 +1005,7 @@ export function LiveRoom() {
       } else {
         const request = el.requestFullscreen || el.webkitRequestFullscreen;
         const result = request?.call(el);
-        if (result?.catch) result.catch(() => toast('Fullscreen is device par available nahi', 'info'));
+        if (result?.catch) result.catch(() => toast('Fullscreen is not available on this device', 'info'));
       }
     } catch { /* ignore */ }
   };
@@ -885,8 +1029,8 @@ export function LiveRoom() {
       key: `${changed.id}-${Date.now()}`,
       type: added ? 'join' : 'leave',
       text: added
-        ? `@${added.username} co-host ban gaye 🎉`
-        : `@${removed.username} co-host se hat gaye`,
+        ? `@${added.username} joined as co-host 🎉`
+        : `@${removed.username} left as co-host`,
     });
     if (collabNoticeTimer.current) window.clearTimeout(collabNoticeTimer.current);
     collabNoticeTimer.current = window.setTimeout(() => {
@@ -934,6 +1078,8 @@ export function LiveRoom() {
     });
   }
   const cohostTileList = [...cohostTiles.values()];
+  const goldenGifts = catalog.filter((gift) => gift.currency !== 'diamond');
+  const diamondGifts = catalog.filter((gift) => gift.currency === 'diamond');
   const raceActive = race?.status === 'active';
   const raceHostScore = Number(race?.host?.score || 0);
   const raceOppScore = Number(race?.opponent?.score || 0);
@@ -1018,16 +1164,16 @@ export function LiveRoom() {
                 <Radio size={20} />
                 <span>
                   {streamStatus === 'unsupported'
-                    ? 'Is device par live playback support nahi — kisi dusre device se dekhein.'
+                    ? 'Live playback is not supported on this device — watch from another device.'
                     : streamStatus === 'host-no-camera'
-                      ? 'Camera stream sirf usi tab se chalti hai jahan se live start hui thi.'
+                      ? 'The camera stream only runs on the tab where the live was started.'
                       : streamStatus === 'ended' || liveEnded
                         ? 'Live ended'
                         : streamStatus === 'tap'
-                          ? 'Tap karein — live awaz ke sath chalayein'
+                          ? 'Tap to play the live with sound'
                           : streamStatus === 'waiting' || (!data.streaming && !liveEnded)
-                            ? 'Host disconnect ho gaya — reconnect ka intezar… (tap to retry)'
-                            : 'Live connect ho rahi hai…'}
+                            ? 'Host disconnected — waiting to reconnect… (tap to retry)'
+                            : 'Connecting to live…'}
                 </span>
               </div>
             )}
@@ -1057,6 +1203,26 @@ export function LiveRoom() {
           ))}
         </div>
 
+        {giftCallout && (
+          <div
+            key={giftCallout.id}
+            className={cx(
+              'lr-gift-callout',
+              ['none', 'sparkle', 'burst', 'epic'].includes(giftCallout.animation)
+                ? `lr-gift-callout--${giftCallout.animation}`
+                : 'lr-gift-callout--sparkle',
+            )}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="lr-gift-callout-emoji">{giftCallout.emoji}</span>
+            <span className="lr-gift-callout-text">
+              <strong>{giftCallout.sender?.displayName || 'Someone'}</strong>
+              {giftCallout.quantity > 1 ? ` × ${giftCallout.quantity}` : ''} sent {giftCallout.giftName}!
+            </span>
+          </div>
+        )}
+
         <header className="lr-top">
           <button type="button" className="lr-icon-btn" onClick={() => navigate(-1)} aria-label="Leave live">
             <ArrowLeft size={18} />
@@ -1070,6 +1236,16 @@ export function LiveRoom() {
           </div>
           <span className="lr-live-badge"><span className="lr-live-dot" /> LIVE</span>
           <span className="lr-viewers">{formatNumber(liveViewers ?? viewers)} watching</span>
+          {topSupporters[0] && (
+            <button
+              type="button"
+              className="lr-topfan"
+              onClick={() => setBoardOpen(true)}
+              title="Top supporter — tap to see the board"
+            >
+              <Crown size={11} /> {firstName(topSupporters[0])} · {formatEfy(topSupporters[0].total)} EFY
+            </button>
+          )}
           {isHost && (
             <>
               <span className="lr-stat" title="Total views"><Eye size={11} /> {formatNumber(post.views)}</span>
@@ -1084,23 +1260,46 @@ export function LiveRoom() {
           <div className="lr-host-ctrls" aria-label="Host camera and mic controls">
             <button
               type="button"
-              className={cx('lr-icon-btn', 'lr-ctrl-btn', !hostMedia.micOn && 'is-off')}
-              onClick={toggleHostMic}
-              aria-label={hostMedia.micOn ? 'Mute microphone' : 'Unmute microphone'}
-              title={hostMedia.micOn ? 'Mic on — tap to mute' : 'Mic off — tap to unmute'}
+              className={cx('lr-icon-btn', 'lr-ctrl-btn', (!hostMedia.cameraOn || hostMedia.cameraBusy) && 'is-off')}
+              onClick={toggleHostCamera}
+              disabled={hostMedia.cameraBusy || !cameraAllowed}
+              aria-label={hostMedia.cameraOn ? 'Turn camera off' : 'Turn camera on'}
+              title={!cameraAllowed ? 'Camera is disabled by admin' : hostMedia.cameraOn ? 'Camera on — tap for voice live' : 'Camera off — tap to turn on'}
             >
-              {hostMedia.micOn ? <Mic size={17} /> : <MicOff size={17} />}
+              {hostMedia.cameraOn ? <Video size={17} /> : <VideoOff size={17} />}
             </button>
             <button
               type="button"
-              className={cx('lr-icon-btn', 'lr-ctrl-btn', hostMedia.cameraBusy && 'is-busy')}
-              onClick={switchHostCamera}
-              disabled={hostMedia.cameraBusy}
-              aria-label="Switch camera"
-              title={`Switch camera (${hostMedia.facing === 'user' ? 'front' : 'back'})`}
+              className={cx('lr-icon-btn', 'lr-ctrl-btn', (!hostMedia.micOn || !micAllowed) && 'is-off')}
+              onClick={toggleHostMic}
+              disabled={!micAllowed}
+              aria-label={hostMedia.micOn ? 'Mute microphone' : 'Unmute microphone'}
+              title={!micAllowed ? 'Microphone is disabled by admin' : hostMedia.micOn ? 'Mic on — tap to mute' : 'Mic off — tap to unmute'}
             >
-              <SwitchCamera size={17} />
+              {hostMedia.micOn && micAllowed ? <Mic size={17} /> : <MicOff size={17} />}
             </button>
+            {hostMedia.cameraOn ? (
+              <button
+                type="button"
+                className={cx('lr-icon-btn', 'lr-ctrl-btn', hostMedia.cameraBusy && 'is-busy')}
+                onClick={switchHostCamera}
+                disabled={hostMedia.cameraBusy || !cameraAllowed}
+                aria-label="Switch camera"
+                title={`Switch camera (${hostMedia.facing === 'user' ? 'front' : 'back'})`}
+              >
+                <SwitchCamera size={17} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={cx('lr-icon-btn', 'lr-ctrl-btn', wallpapersOpen && 'is-off')}
+                onClick={() => setWallpapersOpen(true)}
+                aria-label="Choose wallpaper"
+                title="Choose wallpaper"
+              >
+                <ImageIcon size={17} />
+              </button>
+            )}
           </div>
         )}
 
@@ -1160,7 +1359,7 @@ export function LiveRoom() {
 
         {hostWarn && !liveEnded && (
           <div className="lr-host-warn" role="alert">
-            Broadcast server se connect nahi ho raha — internet check karein ya End Live kar ke dobara try karein.
+            Cannot connect to the broadcast server — check your internet or end the live and try again.
           </div>
         )}
 
@@ -1226,7 +1425,7 @@ export function LiveRoom() {
                 )}
                 {race.status === 'pending' && isHost && (
                   <div className="lr-race-pending">
-                    <span>@{race.opponent.user.username} ke accept karne par race start hogi.</span>
+                    <span>The race starts when @{race.opponent.user.username} accepts.</span>
                     <button type="button" className="lr-collab-action is-ghost" disabled={raceBusy} onClick={cancelRace}>
                       Cancel
                     </button>
@@ -1234,14 +1433,14 @@ export function LiveRoom() {
                 )}
                 {race.status === 'pending' && !isHost && (
                   <div className="lr-race-pending">
-                    <span>Race invite pending hai — co-host accept kare to shuru hogi.</span>
+                    <span>Race invite pending — it starts when the co-host accepts.</span>
                   </div>
                 )}
                 {race.status === 'completed' && (
                   <div className="lr-race-result">
                     {race.winnerSide === 'tie' || !race.winnerSide
-                      ? 'Tie — koi transfer nahi hua'
-                      : <>🏆 <strong>@{race.winner?.username}</strong> jeete · +{Number(race.transferEfy).toFixed(2)} EFY prize</>}
+                      ? 'Tie — no transfer'
+                      : <>🏆 <strong>@{race.winner?.username}</strong> won · +{Number(race.transferEfy).toFixed(2)} EFY prize</>}
                   </div>
                 )}
               </div>
@@ -1251,10 +1450,10 @@ export function LiveRoom() {
 
         <div className="lr-bottom">
           <div className="lr-gift-total">
-            <Gift size={12} /> {totals.count} gifts · {totals.efy.toFixed(2)} EFY
+            <Gift size={12} /> {totals.count} gifts · {Number(totals.efy || 0).toFixed(2)} EFY{Number(totals.diamond || 0) > 0 ? ` · ${Number(totals.diamond).toFixed(2)} Diamond` : ''}
           </div>
           {post.caption && <p className="lr-caption">{post.caption}</p>}
-          <GiftFeed items={gifts} />
+          <GiftFeed items={gifts} onThank={isHost && !liveEnded ? thankSender : null} />
 
           {superChats.length > 0 && (
             <div className="lr-super-pins">
@@ -1269,8 +1468,8 @@ export function LiveRoom() {
 
           <div className="lr-chat">
             <div className="lr-chat-scroll" ref={chatScrollRef} onScroll={onChatScroll}>
-              {olderLoading && <span className="lr-chat-older">Purane messages load ho rahe hain…</span>}
-              {!chatMessages.length && <span className="lr-chat-empty">Chat shuru karein — sab yahan dikhega.</span>}
+              {olderLoading && <span className="lr-chat-older">Loading older messages…</span>}
+              {!chatMessages.length && <span className="lr-chat-empty">Start the chat — everything shows up here.</span>}
               {chatMessages.map((msg) => (
                 <div key={msg.id} className={cx('lr-msg', msg.kind === 'super' && 'is-super')}>
                   <Avatar src={msg.author.avatarUrl} name={msg.author.displayName} color={msg.author.avatarColor} size="xs" />
@@ -1285,7 +1484,7 @@ export function LiveRoom() {
               <input
                 value={chatInput}
                 onChange={(event) => setChatInput(event.target.value)}
-                placeholder={liveEnded ? 'Live ended' : 'Message likhein…'}
+                placeholder={liveEnded ? 'Live ended' : 'Write a message…'}
                 maxLength={300}
                 disabled={liveEnded || chatBusy}
                 aria-label="Live chat message"
@@ -1361,7 +1560,7 @@ export function LiveRoom() {
           <div className="lr-ended">
             <span className="lr-ended-emoji">📴</span>
             <strong>This live has ended</strong>
-            <span>{totals.count} gifts · {totals.efy.toFixed(2)} EFY sent</span>
+            <span>{totals.count} gifts · {Number(totals.efy || 0).toFixed(2)} EFY{Number(totals.diamond || 0) > 0 ? ` · ${Number(totals.diamond).toFixed(2)} Diamond` : ''} sent</span>
             <button type="button" className="btn" onClick={() => navigate(`/u/${post.author.username}`)}>
               View {post.author.username}
             </button>
@@ -1387,12 +1586,12 @@ export function LiveRoom() {
             <div>
               <strong>
                 {raceResult.winnerSide === 'tie' || !raceResult.winnerSide
-                  ? 'Gift Race tie ho gayi!'
-                  : `@${raceResult.winner?.username} ne Gift Race jeeti!`}
+                  ? 'Gift Race ended in a tie!'
+                  : `@${raceResult.winner?.username} won the Gift Race!`}
               </strong>
               <span>
                 {raceResult.winnerSide === 'tie' || !raceResult.winnerSide
-                  ? `${Number(raceResult.host?.score || 0).toFixed(2)} vs ${Number(raceResult.opponent?.score || 0).toFixed(2)} EFY — koi transfer nahi.`
+                  ? `${Number(raceResult.host?.score || 0).toFixed(2)} vs ${Number(raceResult.opponent?.score || 0).toFixed(2)} EFY — no transfer.`
                   : `${Number(raceResult.winnerTotalEfy).toFixed(2)} vs ${Number(raceResult.loserTotalEfy).toFixed(2)} EFY · ${Number(raceResult.transferEfy).toFixed(2)} EFY transfer`}
               </span>
             </div>
@@ -1410,13 +1609,36 @@ export function LiveRoom() {
             <div className="lr-sheet-head">
               <strong>Gift store</strong>
               <span className="lr-balance"><Zap size={11} /> {Number(balance).toFixed(2)} EFY</span>
+              <span className="lr-balance"><Gem size={11} /> {Number(diamondBalance).toFixed(2)} Diamond</span>
               <button type="button" className="lr-icon-btn" onClick={() => setGiftOpen(false)} aria-label="Close">
                 <X size={15} />
               </button>
             </div>
-            {raceActive && race && (
+            <div className={cx('lr-gift-tabs', !diamondGiftsOn && 'is-single')} role="tablist" aria-label="Gift currency">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={giftTab === 'efy'}
+                className={cx('lr-gift-tab', giftTab === 'efy' && 'active')}
+                onClick={() => setGiftTab('efy')}
+              >
+                <Zap size={11} /> Golden EFY <span>{goldenGifts.length}</span>
+              </button>
+              {diamondGiftsOn && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={giftTab === 'diamond'}
+                  className={cx('lr-gift-tab', 'is-diamond', giftTab === 'diamond' && 'active')}
+                  onClick={() => setGiftTab('diamond')}
+                >
+                  <Gem size={11} /> Diamond EFY <span>{diamondGifts.length}</span>
+                </button>
+              )}
+            </div>
+            {giftTab === 'efy' && raceActive && race && (
               <div className="lr-gift-side">
-                <span className="lr-gift-side-label"><Zap size={11} /> Gift Race live — kisko gift bhejna hai?</span>
+                <span className="lr-gift-side-label"><Zap size={11} /> Gift Race live — who do you want to send a gift to?</span>
                 <div className="lr-gift-side-btns">
                   <button
                     type="button"
@@ -1437,6 +1659,11 @@ export function LiveRoom() {
                 </div>
               </div>
             )}
+            {giftTab === 'diamond' && raceActive && (
+              <div className="lr-gift-dnote">
+                <Gem size={11} /> Diamond gifts are paused while the Gift Race is live.
+              </div>
+            )}
             <div className="lr-qty">
               <span>Quantity</span>
               {[1, 5, 10].map((q) => (
@@ -1445,26 +1672,134 @@ export function LiveRoom() {
                 </button>
               ))}
             </div>
-            <div className="lr-gift-grid">
-              {catalog.map((gift) => (
+            {giftTab === 'efy' && !hasSentGift && !isHost && (
+              <div className="lr-firstgift-tip">
+                <span className="lr-firstgift-emoji">🎁</span>
+                <span>
+                  <strong>First gift tip</strong>
+                  <em>Start small — a Rose costs just 1 EFY. Your first gift earns a {firstGiftBonusEfy} EFY bonus!</em>
+                </span>
+              </div>
+            )}
+            {(giftTab === 'diamond' ? diamondGifts : goldenGifts).length === 0 ? (
+              <div className="lr-gift-empty">
+                {giftTab === 'diamond'
+                  ? 'No Diamond gifts yet — check back soon.'
+                  : 'No EFY gifts yet — check back soon.'}
+              </div>
+            ) : (
+              <div className="lr-gift-grid">
+                {(giftTab === 'diamond' ? diamondGifts : goldenGifts).map((gift) => {
+                  const isDiamondGift = gift.currency === 'diamond';
+                  const blockedByRace = isDiamondGift && raceActive;
+                  return (
+                    <button
+                      key={gift.id}
+                      type="button"
+                      className={cx('lr-gift-card', `tier-${gift.tier}`, isDiamondGift && 'is-diamond', sending === gift.id && 'is-sending')}
+                      onClick={() => sendGift(gift)}
+                      disabled={Boolean(sending) || blockedByRace}
+                      title={blockedByRace ? 'Diamond gifts are paused during a Gift Race' : undefined}
+                    >
+                      <span className="lr-gift-emoji">{gift.emoji}</span>
+                      <strong>{gift.name}</strong>
+                      <span className="lr-gift-price">
+                        {isDiamondGift ? <Gem size={10} /> : null}
+                        {(gift.priceEfy * quantity).toFixed(2)} {isDiamondGift ? 'Diamond' : 'EFY'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {giftTab === 'diamond' ? (
+              <>
                 <button
-                  key={gift.id}
                   type="button"
-                  className={cx('lr-gift-card', `tier-${gift.tier}`, sending === gift.id && 'is-sending')}
-                  onClick={() => sendGift(gift)}
-                  disabled={Boolean(sending)}
+                  className="lr-topup lr-gift-ad"
+                  onClick={() => {
+                    setGiftOpen(false);
+                    navigate('/wallet?action=recharge');
+                  }}
                 >
-                  <span className="lr-gift-emoji">{gift.emoji}</span>
-                  <strong>{gift.name}</strong>
-                  <span className="lr-gift-price">{(gift.priceEfy * quantity).toFixed(2)} EFY</span>
+                  <Gem size={12} /> Recharge Diamonds to send Diamond gifts
                 </button>
-              ))}
-            </div>
-            <button type="button" className="lr-topup" onClick={() => navigate('/wallet')}>
-              Low balance? Open wallet to earn or top up EFY
-            </button>
+                <button
+                  type="button"
+                  className="lr-topup"
+                  onClick={() => {
+                    setGiftOpen(false);
+                    navigate('/wallet?action=convert');
+                  }}
+                >
+                  Convert Golden EFY to Diamonds
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="lr-topup lr-gift-ad" onClick={() => setAdOpen(true)}>
+                  <Sparkles size={12} /> Watch an ad → earn EFY for gifts
+                </button>
+                <button type="button" className="lr-topup" onClick={() => navigate('/wallet')}>
+                  Low balance? Open wallet to earn or top up EFY or Diamonds
+                </button>
+              </>
+            )}
           </div>
         </>
+      )}
+
+      {diamondTopUp && (
+        <div className="lr-topup-overlay" role="dialog" aria-modal="true" aria-label="Not enough Diamonds">
+          <div className="lr-topup-card">
+            <span className="lr-topup-icon"><Gem size={22} /></span>
+            <strong>Not enough Diamonds</strong>
+            <p>
+              {diamondTopUp.emoji} {diamondTopUp.name} needs {diamondTopUp.cost.toFixed(2)} Diamond
+              {diamondTopUp.cost === 1 ? '' : 's'}. You have {diamondTopUp.balance.toFixed(2)} Diamond.
+              Recharge your Diamond balance to send this gift.
+            </p>
+            <div className="lr-topup-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setDiamondTopUp(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-gold"
+                onClick={() => {
+                  setDiamondTopUp(null);
+                  setGiftOpen(false);
+                  navigate('/wallet?action=recharge');
+                }}
+              >
+                Go to Recharge
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {adOpen && (
+        <div className="reel-coin-overlay" role="dialog" aria-modal="true" aria-label="Rewarded ad">
+          <FeedAdReel
+            interval={99}
+            immersive
+            celebrate={false}
+            surface="watch"
+            onReward={(reward) => {
+              setAdOpen(false);
+              if (reward?.balance != null) setBalance(reward.balance);
+              toast(`+${formatEfy(reward?.earned)} EFY added — now send a gift!`, 'success');
+            }}
+            onUnavailable={(reason) => {
+              setAdOpen(false);
+              toast(AD_COPY[reason] || AD_COPY.no_ads, 'info');
+            }}
+          />
+          <button type="button" className="reel-coin-close" onClick={() => setAdOpen(false)} aria-label="Close rewarded ad">
+            <X size={17} />
+          </button>
+        </div>
       )}
 
       {superOpen && (
@@ -1478,7 +1813,7 @@ export function LiveRoom() {
                 <X size={15} />
               </button>
             </div>
-            <p className="lr-super-hint">YouTube jaisa highlighted message — amount seedha host ko jata hai.</p>
+            <p className="lr-super-hint">A highlighted message like YouTube — the amount goes straight to the host.</p>
             <div className="lr-super-amounts">
               {SUPER_PRESETS.map((value) => (
                 <button
@@ -1503,7 +1838,7 @@ export function LiveRoom() {
               className="lr-super-input"
               value={superBody}
               onChange={(event) => setSuperBody(event.target.value)}
-              placeholder="Super Chat message likhein…"
+              placeholder="Write a Super Chat message…"
               maxLength={200}
               rows={2}
             />
@@ -1533,12 +1868,12 @@ export function LiveRoom() {
             <div className="lr-active-challenge lr-race-host">
               <strong className="lr-race-host-title"><Zap size={12} /> Gift Race (1v1)</strong>
               <span>
-                Dono sides time limit me gifts lete hain. Jeetne wali side ko haari hui side ke total ka 50% milta hai — viewers ke gifts seedha unke wallets se transfer hote hain.
+                Both sides receive gifts within the time limit. The winning side gets 50% of the losing side's total — viewer gifts are transferred straight from their wallets.
               </span>
               {race?.status === 'active' ? (
                 <>
                   <span>
-                    Race live: {firstName(race.host.user)} {raceHostScore.toFixed(2)} vs {raceOppScore.toFixed(2)} EFY {firstName(race.opponent.user)} · {timeLeft(race.endsAt)} baki
+                    Race live: {firstName(race.host.user)} {raceHostScore.toFixed(2)} vs {raceOppScore.toFixed(2)} EFY {firstName(race.opponent.user)} · {timeLeft(race.endsAt)} left
                   </span>
                   <button type="button" className="btn ghost" disabled={raceBusy} onClick={cancelRace}>
                     End &amp; settle now
@@ -1546,13 +1881,13 @@ export function LiveRoom() {
                 </>
               ) : race?.status === 'pending' ? (
                 <>
-                  <span>@{race.opponent.user.username} ke accept ka intezar hai…</span>
+                  <span>Waiting for @{race.opponent.user.username} to accept…</span>
                   <button type="button" className="btn ghost" disabled={raceBusy} onClick={cancelRace}>
                     Cancel invite
                   </button>
                 </>
               ) : cohosts.length === 0 ? (
-                <span>Pehle Collab se co-host join karayein — Gift Race ke liye co-host zaroori hai.</span>
+                <span>Add a co-host from Collab first — a co-host is required for a Gift Race.</span>
               ) : (
                 <>
                   <div className="lr-race-opts">
@@ -1666,6 +2001,33 @@ export function LiveRoom() {
         </>
       )}
 
+      {wallpapersOpen && isHost && !liveEnded && (
+        <>
+          <button type="button" className="lr-sheet-backdrop" aria-label="Close wallpapers" onClick={() => setWallpapersOpen(false)} />
+          <div className="lr-sheet" role="dialog" aria-label="Live wallpapers">
+            <div className="lr-sheet-head">
+              <strong>Wallpapers</strong>
+              <span className="lr-balance">Shown while camera is off</span>
+              <button type="button" className="lr-icon-btn" onClick={() => setWallpapersOpen(false)} aria-label="Close">
+                <X size={15} />
+              </button>
+            </div>
+            <div className="lr-filter-grid">
+              {wallpapers.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={cx('lr-filter-swatch', (hostMedia.wallpaper || wallpapers[0]?.key) === item.key && 'active')}
+                  onClick={() => chooseWallpaper(item.key)}
+                >
+                  {item.imageUrl ? <img className="lr-wall-thumb" src={item.imageUrl} alt="" /> : <span>{item.emoji}</span>} {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
       {toolsOpen && isHost && (
         <>
           <button type="button" className="lr-sheet-backdrop" aria-label="Close live tools" onClick={() => setToolsOpen(false)} />
@@ -1686,19 +2048,48 @@ export function LiveRoom() {
                       type="button"
                       className={cx('lr-tools-action', 'is-ghost', !hostMedia.micOn && 'is-off')}
                       onClick={toggleHostMic}
+                      disabled={!micAllowed}
                     >
-                      {hostMedia.micOn ? 'Mic ON · tap to mute' : 'Mic OFF · tap to unmute'}
+                      {!micAllowed ? 'Mic disabled by admin' : hostMedia.micOn ? 'Mic ON · tap to mute' : 'Mic OFF · tap to unmute'}
                     </button>
                     <button
                       type="button"
-                      className="lr-tools-action"
-                      onClick={switchHostCamera}
-                      disabled={hostMedia.cameraBusy}
+                      className={cx('lr-tools-action', 'is-ghost', !hostMedia.cameraOn && 'is-off')}
+                      onClick={toggleHostCamera}
+                      disabled={hostMedia.cameraBusy || !cameraAllowed}
                     >
-                      {hostMedia.cameraBusy ? 'Switching camera…' : `Switch camera (${hostMedia.facing === 'user' ? 'front' : 'back'})`}
+                      {!cameraAllowed ? 'Camera disabled by admin' : hostMedia.cameraOn ? 'Camera ON · tap for voice live' : 'Camera OFF · tap to turn on'}
                     </button>
+                    {hostMedia.cameraOn && (
+                      <button
+                        type="button"
+                        className="lr-tools-action"
+                        onClick={switchHostCamera}
+                        disabled={hostMedia.cameraBusy || !cameraAllowed}
+                      >
+                        {hostMedia.cameraBusy ? 'Switching camera…' : `Switch camera (${hostMedia.facing === 'user' ? 'front' : 'back'})`}
+                      </button>
+                    )}
                   </div>
-                  <span className="lr-tools-hint">Camera switch par stream 1-2 second me restart hoti hai — viewers khud reconnect ho jate hain.</span>
+                  <span className="lr-tools-hint">
+                    {hostMedia.cameraOn
+                      ? 'Camera switch restarts the stream for 1-2 seconds — viewers reconnect on their own.'
+                      : 'Voice live is on. Viewers see your wallpaper; the stream keeps running without any break.'}
+                  </span>
+                  {!hostMedia.cameraOn && (
+                    <div className="lr-tools-chips">
+                      {wallpapers.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          className={cx('lr-qty-btn', (hostMedia.wallpaper || wallpapers[0]?.key) === item.key && 'active')}
+                          onClick={() => chooseWallpaper(item.key)}
+                        >
+                          {item.imageUrl ? <img className="lr-wall-thumb" src={item.imageUrl} alt="" /> : item.emoji} {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="lr-tools-grid">
                   <div><span>Connection</span><strong>{hostStats.mode === 'http' ? 'HTTP fallback' : 'WebSocket'}</strong></div>
@@ -1710,12 +2101,12 @@ export function LiveRoom() {
                   <div><span>Stream restarts</span><strong>{hostStats.restarts} · overflow {hostStats.overflow}</strong></div>
                   <div><span>Viewers</span><strong>{viewers}</strong></div>
                   <div><span>Mic</span><strong>{hostMedia.micOn ? 'On' : 'Muted'}</strong></div>
-                  <div><span>Camera</span><strong>{hostMedia.facing === 'user' ? 'Front' : 'Back'}</strong></div>
+                  <div><span>Camera</span><strong>{hostMedia.cameraOn ? (hostMedia.facing === 'user' ? 'Front' : 'Back') : 'Off (voice live)'}</strong></div>
                   <div><span>Orientation</span><strong>{sourceDims.w ? `${sourceDims.w}×${sourceDims.h} · ${sourceLandscape ? 'Landscape' : sourceSquare ? 'Square' : 'Portrait'}` : '—'}</strong></div>
                 </div>
                 {hostStats.mode === 'http' && (
                   <p className="lr-tools-note">
-                    WebSocket connect nahi ho raha, is liye stream HTTP fallback par chal raha hai. Auto mode slow upload par khud quality kam kar leta hai.
+                    WebSocket could not connect, so the stream is running on HTTP fallback. Auto mode lowers quality by itself on slow uploads.
                   </p>
                 )}
                 <div className="lr-tools-block">
@@ -1728,7 +2119,7 @@ export function LiveRoom() {
                     <button type="button" className={cx('lr-qty-btn', !hostStats.auto && hostStats.tier === 5 && 'active')} onClick={() => liveSession.setHostTier?.(5)}>360p</button>
                     <button type="button" className={cx('lr-qty-btn', !hostStats.auto && hostStats.tier === 7 && 'active')} onClick={() => liveSession.setHostTier?.(7)}>Saver</button>
                   </div>
-                  <span className="lr-tools-hint">Auto mode internet fast ho to 1080p try karta hai, slow ho to khud 720p/480p/360p par aa jata hai. Manual me quality change par stream 1-2 second me restart hoti hai.</span>
+                  <span className="lr-tools-hint">Auto mode tries 1080p on fast internet and drops to 720p/480p/360p by itself on slow uploads. Manual quality change restarts the stream for 1-2 seconds.</span>
                 </div>
                 <div className="lr-tools-actions">
                   <button
@@ -1736,7 +2127,7 @@ export function LiveRoom() {
                     className="lr-tools-action"
                     onClick={() => {
                       liveSession.restartHostStream?.();
-                      toast('Stream restart ho rahi hai…', 'info');
+                      toast('Restarting the stream…', 'info');
                     }}
                   >
                     Restart stream
@@ -1759,7 +2150,7 @@ export function LiveRoom() {
                         `ua=${navigator.userAgent}`,
                       ].join('\n');
                       navigator.clipboard?.writeText(lines)
-                        .then(() => toast('Diagnostics copy ho gaye', 'success'))
+                        .then(() => toast('Diagnostics copied', 'success'))
                         .catch(() => toast('Copy failed', 'error'));
                     }}
                   >
@@ -1768,7 +2159,7 @@ export function LiveRoom() {
                 </div>
               </>
             ) : (
-              <p className="lr-empty">Stream stats load nahi hue — live active hone ke baad try karein.</p>
+              <p className="lr-empty">Could not load stream stats — try again once the live is active.</p>
             )}
           </div>
         </>
@@ -1818,19 +2209,19 @@ export function LiveRoom() {
               </button>
             </div>
             <p className="lr-collab-hint">
-              Verified user ko invite karein — accept karke Collab Studio join karte hi aapki real-time video call shuru: aap unko dekhte/sunte hain aur unka camera+awaz viewers ko bhi live dikhti hai.
+              Invite a verified user — as soon as they accept and join Collab Studio, your real-time video call starts: you see/hear them and their camera + audio is shown live to viewers too.
             </p>
             <div className="lr-collab-search">
               <Search size={14} />
               <input
                 value={inviteQuery}
                 onChange={(event) => setInviteQuery(event.target.value)}
-                placeholder="Verified creator search karein…"
+                placeholder="Search verified creators…"
                 maxLength={40}
               />
             </div>
             <div className="lr-collab-list">
-              {inviteResults.length === 0 && <span className="lr-collab-empty">Koi verified creator nahi mila.</span>}
+              {inviteResults.length === 0 && <span className="lr-collab-empty">No verified creator found.</span>}
               {inviteResults.map((user) => {
                 const invited = collabInvites.find((item) => item.user.id === user.id);
                 const isCohost = collabCohosts.some((item) => item.user.id === user.id);

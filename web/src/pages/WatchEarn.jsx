@@ -11,12 +11,16 @@ import { CoinMark, Efy } from '../components/Coin.jsx';
 import { RichText } from '../components/RichText.jsx';
 import { Loading, PageHead, Spinner } from '../components/ui.jsx';
 import { cx, formatEfy, formatNumber, timeAgo } from '../lib/format.js';
+import {
+  getAdMobPlugin, initializeAdMob, isAdMobRewardedAvailable, withTimeout, reportAdMobFailure,
+  AD_LOAD_TIMEOUT_MS, markAdMobCooldown, isAdMobCoolingDown, admobFailureStage, admobErrorNote,
+} from '../lib/admob.js';
 
 const REASONS = {
   phase1_off: { tone: 'warning', text: 'Rewarded ads are paused platform-wide (Phase 1 off). Showing normal reels.' },
   phase2_off: { tone: 'warning', text: 'Ad delivery (Phase 2) is currently off. Showing normal reels.' },
-  timer_ads_off: { tone: 'warning', text: 'Timer ads abhi admin ne off kiye hain. Normal reels chal rahe hain.' },
-  reels_ads_off: { tone: 'warning', text: 'Reels ke beech ads abhi off hain. Normal reels chal rahe hain.' },
+  timer_ads_off: { tone: 'warning', text: 'Timer ads are currently turned off by the admin. Normal reels are playing.' },
+  reels_ads_off: { tone: 'warning', text: 'Ads between reels are currently off. Normal reels are playing.' },
   quota_reached: { tone: 'gold', text: 'You reached today’s rewarded-ad quota. Enjoy normal reels until midnight.' },
   no_ads: { tone: 'muted', text: 'No campaigns are eligible right now. Here is a normal reel — the engine will keep checking.' },
 };
@@ -27,7 +31,9 @@ function mmss(seconds) {
 }
 
 export function WatchEarn() {
-  const { toast, refreshMe, dataSaver } = useApp();
+  const { toast, refreshMe, dataSaver, platform } = useApp();
+  const admobConfig = platform?.admobRewarded || null;
+  const admobReady = isAdMobRewardedAvailable(admobConfig);
   const [boot, setBoot] = useState(true);
   const [state, setState] = useState(null);
   const [content, setContent] = useState(null);
@@ -42,9 +48,15 @@ export function WatchEarn() {
   const [claiming, setClaiming] = useState(false);
   const [reward, setReward] = useState(null);
   const [claimError, setClaimError] = useState(null);
+  const [netBusy, setNetBusy] = useState(false);
+  const [netNote, setNetNote] = useState('');
+  const netBusyRef = useRef(false);
+  const netRewardRef = useRef(false);
+  const netDisposeRef = useRef(null);
   const deadlineRef = useRef(0);
   const claimedRef = useRef('');
   const claimingRef = useRef(false);
+  const lastAfterRef = useRef(0);
 
   const applyState = useCallback((payload) => {
     setState(payload);
@@ -52,14 +64,17 @@ export function WatchEarn() {
     setPacing(payload.prefs?.adPacing || 1);
   }, []);
 
-  const fetchNext = useCallback(async (afterReels, requestedMode, { keep = false } = {}) => {
+  const fetchNext = useCallback(async (afterReels, requestedMode, { keep = false, local = false } = {}) => {
+    lastAfterRef.current = afterReels;
     setContentLoading(true);
     try {
-      const data = await api.get(`/watch/next?afterReels=${afterReels}&mode=${requestedMode}`);
+      const useAdmob = admobReady && !local && !isAdMobCoolingDown();
+      const data = await api.get(`/watch/next?afterReels=${afterReels}&mode=${requestedMode}${useAdmob ? '&network=admob' : ''}`);
       if (data.kind === 'ad') {
         setContent({ ...data, key: data.ad.engagementId });
         setReward(null);
         setClaimError(null);
+        setNetNote('');
       } else {
         setContent({ ...data, key: data.reel.id });
         if (!keep) setReward(null);
@@ -71,7 +86,17 @@ export function WatchEarn() {
     } finally {
       setContentLoading(false);
     }
-  }, [toast]);
+  }, [toast, admobReady]);
+
+  useEffect(() => () => {
+    try { netDisposeRef.current?.(); } catch { /* listener already released */ }
+    netDisposeRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (!admobReady) return;
+    initializeAdMob().catch(() => {});
+  }, [admobReady]);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,8 +163,120 @@ export function WatchEarn() {
     }
   }, [ad, refreshMe, toast]);
 
+  const startNetworkAd = useCallback(async () => {
+    if (!ad || ad.network !== 'admob' || netBusyRef.current || reward || claimedRef.current === ad.engagementId) return;
+    const plugin = getAdMobPlugin();
+    const config = admobConfig;
+    if (!plugin || !config?.unitId) {
+      setNetNote('AdMob is not available in this app build.');
+      return;
+    }
+    netBusyRef.current = true;
+    netRewardRef.current = false;
+    setNetBusy(true);
+    setNetNote('');
+    setClaimError(null);
+    const handles = [];
+    const cancels = [];
+    let disposed = false;
+    let shown = false;
+    let showGuard = 0;
+    const clearShowGuard = () => {
+      if (showGuard) {
+        window.clearTimeout(showGuard);
+        showGuard = 0;
+      }
+    };
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      clearShowGuard();
+      cancels.forEach((fn) => { try { fn(); } catch { /* noop */ } });
+      handles.forEach((fn) => { try { fn(); } catch { /* noop */ } });
+      handles.length = 0;
+      if (netDisposeRef.current === dispose) netDisposeRef.current = null;
+    };
+    netDisposeRef.current = dispose;
+    const listen = (event, handler) => {
+      let cancelled = false;
+      Promise.resolve(plugin.addListener(event, handler)).then((handle) => {
+        if (cancelled || disposed) {
+          try { handle?.remove?.(); } catch { /* noop */ }
+          return;
+        }
+        handles.push(() => handle?.remove?.());
+      }).catch(() => {});
+      cancels.push(() => { cancelled = true; });
+    };
+    const finish = () => {
+      dispose();
+      netBusyRef.current = false;
+      setNetBusy(false);
+    };
+    const fallbackToLocal = (message) => {
+      markAdMobCooldown();
+      setNetNote(message);
+      toast(message, 'info');
+      const after = Math.max(1, lastAfterRef.current || 0, pacing);
+      fetchNext(after, mode, { local: true });
+    };
+    const fail = (error) => {
+      if (disposed) return;
+      netRewardRef.current = false;
+      finish();
+      const code = String(error?.message || '');
+      reportAdMobFailure(admobFailureStage(error), code || 'unknown');
+      fallbackToLocal(admobErrorNote(error));
+    };
+    listen('onRewardedVideoAdShowed', () => {
+      shown = true;
+      clearShowGuard();
+    });
+    listen('onRewardedVideoAdReward', () => {
+      netRewardRef.current = true;
+    });
+    listen('onRewardedVideoAdDismissed', () => {
+      const earned = netRewardRef.current;
+      netRewardRef.current = false;
+      finish();
+      if (earned) claimAd();
+      else setNetNote('Ad closed early — watch the full video to earn.');
+    });
+    listen('onRewardedVideoAdFailedToShow', () => {
+      if (disposed) return;
+      reportAdMobFailure('failed-to-show event', '');
+      netRewardRef.current = false;
+      finish();
+      fallbackToLocal('Ad could not be shown — loading a local ad instead.');
+    });
+    try {
+      await initializeAdMob();
+      await withTimeout(
+        plugin.prepareRewardVideoAd({
+          adId: config.unitId,
+          isTesting: Boolean(config.testMode),
+          immersiveMode: true,
+        }),
+        AD_LOAD_TIMEOUT_MS,
+        'AD_LOAD_TIMEOUT',
+      );
+      showGuard = window.setTimeout(() => {
+        if (shown || netRewardRef.current || disposed) return;
+        reportAdMobFailure('show timeout', '12s');
+        netRewardRef.current = false;
+        finish();
+        fallbackToLocal('Ad could not open — loading a local ad instead.');
+      }, 12000);
+      await plugin.showRewardVideoAd();
+      netRewardRef.current = true;
+    } catch (error) {
+      fail(error);
+    }
+  }, [ad, admobConfig, claimAd, reward, toast, fetchNext, pacing, mode]);
+
   useEffect(() => {
     if (!ad || reward) return undefined;
+    if (ad.network === 'admob') return undefined;
     const tick = () => {
       const next = Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000));
       setRemaining(next);
@@ -286,7 +423,7 @@ export function WatchEarn() {
             {ad && (
               <div className="watch-stage ad-stage">
                 <div className="ad-visual" style={{ background: 'radial-gradient(120% 90% at 20% 10%, #3b1020 0%, #0b1018 60%, #04060a 100%)' }}>
-                  {ad.videoUrl && videoReady ? (
+                  {ad.network !== 'admob' && ad.videoUrl && videoReady ? (
                     <video
                       key={ad.engagementId}
                       src={ad.videoUrl}
@@ -296,7 +433,7 @@ export function WatchEarn() {
                       loop
                       playsInline
                     />
-                  ) : ad.thumbnailUrl ? (
+                  ) : ad.network !== 'admob' && ad.thumbnailUrl ? (
                     <img src={ad.thumbnailUrl} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.6 }} />
                   ) : null}
 
@@ -304,25 +441,32 @@ export function WatchEarn() {
                     <span className="brand-square" style={{ '--ad-color': '#e11d48' }}>{ad.advertiser.slice(0, 1)}</span>
                     {ad.advertiser}
                   </div>
-                  <span className="ad-timer-chip"><Timer size={12} className="ring-icon" /> {reward ? 'Rewarded' : mmss(remaining)}</span>
+                  <span className="ad-timer-chip"><Timer size={12} className="ring-icon" /> {reward ? 'Rewarded' : ad.network === 'admob' ? 'AdMob' : mmss(remaining)}</span>
 
                   <div className="ad-copy">
                     <div className="headline">{ad.title}</div>
                     {ad.description && <p className="body">{ad.description}</p>}
                     <div className="cta-row">
-                      <a
-                        href={ad.ctaUrl || '#'}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        className="ad-cta"
-                        onClick={() => api.post(`/ads/${ad.id}/click`, { engagementId: ad.engagementId }).catch(() => {})}
-                      >
-                        {ad.placement === 'watch' ? 'Learn more' : 'Visit sponsor'} <ArrowRight size={13} />
-                      </a>
+                      {ad.network === 'admob' && !reward ? (
+                        <button type="button" className="btn btn-gold btn-sm" onClick={startNetworkAd} disabled={netBusy || claiming}>
+                          {netBusy || claiming ? <><Spinner /> {claiming ? 'Crediting…' : 'Loading ad…'}</> : <><Play size={13} /> Watch video</>}
+                        </button>
+                      ) : (
+                        <a
+                          href={ad.ctaUrl || '#'}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="ad-cta"
+                          onClick={() => api.post(`/ads/${ad.id}/click`, { engagementId: ad.engagementId }).catch(() => {})}
+                        >
+                          {ad.placement === 'watch' ? 'Learn more' : 'Visit sponsor'} <ArrowRight size={13} />
+                        </a>
+                      )}
                       <span className="reward-hint">
                         <CoinMark size={13} /> +{formatEfy(ad.netReward)} EFY after watch
                       </span>
                     </div>
+                    {(netNote || claimError) && ad.network === 'admob' && <p className="ad-error">{netNote || claimError}</p>}
                   </div>
 
                   {reward && (
@@ -341,9 +485,11 @@ export function WatchEarn() {
                     </div>
                   )}
                 </div>
-                <div className="ad-progress-track">
-                  <span style={{ width: `${reward ? 100 : adPercent}%` }} />
-                </div>
+                {ad.network !== 'admob' && (
+                  <div className="ad-progress-track">
+                    <span style={{ width: `${reward ? 100 : adPercent}%` }} />
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -355,9 +501,11 @@ export function WatchEarn() {
                   ? 'Reward secured. Continue when you are ready.'
                   : claiming
                     ? 'Crediting your wallet…'
-                    : claimError
-                      ? claimError
-                      : 'Keep this tab open — the reward releases automatically when the timer ends.'
+                    : ad.network === 'admob'
+                      ? netNote || 'Tap Watch video — reward credits after the full AdMob video.'
+                      : claimError
+                        ? claimError
+                        : 'Keep this tab open — the reward releases automatically when the timer ends.'
                 : `Reel ${Math.min(reelsWatched + 1, pacing)} of ${pacing}. The next slot is ${reelsWatched + 1 >= pacing ? 'a rewarded ad' : 'a reel'}.`}
             </span>
             {ad && reward && (

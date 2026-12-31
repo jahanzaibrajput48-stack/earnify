@@ -516,7 +516,7 @@ function publicUser(user) {
 
 export function setupLiveRelay(server) {
   if (wssRef) return wssRef;
-  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
   wssRef = wss;
 
   server.on('upgrade', async (req, socket, head) => {

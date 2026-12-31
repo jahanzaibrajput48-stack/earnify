@@ -99,7 +99,7 @@ router.post(
     const result = await sendPushToUsers([req.user.id], {
       type: 'test',
       title: 'Earnify test notification',
-      body: 'Push notifications kaam kar rahi hain.',
+      body: 'Push notifications are working.',
       url: '/',
     });
     const { rows } = await query(

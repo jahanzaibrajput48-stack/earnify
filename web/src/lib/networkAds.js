@@ -85,7 +85,10 @@ export function isNetworkAdsReady(config) {
   if (config.provider === 'adsterra') {
     const banners = config.adsterra?.banners || {};
     const ready = (banner) => Boolean(banner?.key || banner?.src);
-    return Boolean(ready(banners.feed) || ready(banners.post) || ready(banners.explore) || config.adsterra?.pushUrl);
+    return Boolean(
+      ready(banners.feed) || ready(banners.post) || ready(banners.explore)
+      || ready(banners.profile) || ready(banners.messages) || config.adsterra?.pushUrl,
+    );
   }
   return Boolean(config.client);
 }

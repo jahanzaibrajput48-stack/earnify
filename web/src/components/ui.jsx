@@ -1,5 +1,6 @@
 import { useEffect, useId } from 'react';
 import { createPortal } from 'react-dom';
+import { useBackHandler } from '../lib/backNav.js';
 import { X, Inbox, ShieldAlert } from 'lucide-react';
 import { CoinMark } from './Coin.jsx';
 
@@ -228,6 +229,8 @@ export function Modal({
       document.body.style.overflow = previous;
     };
   }, [open, onClose]);
+
+  useBackHandler(() => onClose?.(), open);
 
   if (!open) return null;
   return createPortal(

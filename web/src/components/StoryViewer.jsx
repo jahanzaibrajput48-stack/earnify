@@ -6,6 +6,7 @@ import { useApp } from '../context/AppContext.jsx';
 import { Avatar } from './Avatar.jsx';
 import { Spinner } from './ui.jsx';
 import { cx, formatNumber, timeAgo } from '../lib/format.js';
+import { useBackHandler } from '../lib/backNav.js';
 
 const EMOJIS = ['❤️', '😂', '😮', '😢', '🔥', '👏'];
 const STORY_MS = 5000;
@@ -23,12 +24,14 @@ export function StoryViewer({ groups, startIndex = 0, onClose, onChanged }) {
   const elapsed = useRef(0);
   const pressRef = useRef(null);
   const shellRef = useRef(null);
+  const videoRef = useRef(null);
   const burstSeq = useRef(0);
   const stateRef = useRef({ data, groupIndex, itemIndex });
   stateRef.current = { data, groupIndex, itemIndex };
 
   const group = data[groupIndex];
   const item = group?.items[itemIndex];
+  const isVideo = Boolean(item) && (item.mediaKind === 'video' || /\.(mp4|webm|mov|m4v|3gp)(\?|$)/i.test(item.mediaUrl || ''));
 
   useEffect(() => {
     const previous = document.body.style.overflow;
@@ -88,7 +91,7 @@ export function StoryViewer({ groups, startIndex = 0, onClose, onChanged }) {
   }, []);
 
   useEffect(() => {
-    if (paused || analytics.open || !item) return undefined;
+    if (paused || analytics.open || !item || isVideo) return undefined;
     const timer = setInterval(() => {
       elapsed.current += 100;
       setProgress(Math.min(100, (elapsed.current / STORY_MS) * 100));
@@ -98,7 +101,35 @@ export function StoryViewer({ groups, startIndex = 0, onClose, onChanged }) {
       }
     }, 100);
     return () => clearInterval(timer);
-  }, [paused, analytics.open, groupIndex, itemIndex, item?.id, goNext]);
+  }, [paused, analytics.open, groupIndex, itemIndex, item?.id, isVideo, goNext]);
+
+  useEffect(() => {
+    if (!isVideo) return;
+    const video = videoRef.current;
+    if (!video) return;
+    if (paused || analytics.open) {
+      video.pause();
+      return;
+    }
+    const attempt = video.play();
+    if (attempt?.catch) {
+      attempt.catch(() => {
+        if (!video.muted) {
+          video.muted = true;
+          video.play().catch(() => {});
+        }
+      });
+    }
+  }, [isVideo, paused, analytics.open, groupIndex, itemIndex, item?.id]);
+
+  useBackHandler(() => {
+    if (analytics.open) {
+      setAnalytics({ open: false, loading: false, data: null, error: '' });
+      setPaused(false);
+    } else {
+      close();
+    }
+  });
 
   useEffect(() => {
     const onKey = (event) => {
@@ -235,7 +266,24 @@ export function StoryViewer({ groups, startIndex = 0, onClose, onChanged }) {
           onPointerCancel={() => { pressRef.current = null; setPaused(false); }}
           onContextMenu={(event) => event.preventDefault()}
         >
-          <img src={item.mediaUrl} alt={item.caption || 'Story'} draggable={false} />
+          {isVideo ? (
+            <video
+              key={item.id}
+              ref={videoRef}
+              src={item.mediaUrl}
+              playsInline
+              preload="auto"
+              draggable={false}
+              onTimeUpdate={(event) => {
+                const video = event.currentTarget;
+                if (!video.duration || !Number.isFinite(video.duration)) return;
+                setProgress(Math.min(100, (video.currentTime / video.duration) * 100));
+              }}
+              onEnded={goNext}
+            />
+          ) : (
+            <img src={item.mediaUrl} alt={item.caption || 'Story'} draggable={false} />
+          )}
           {item.caption && <span className="sv-caption">{item.caption}</span>}
         </div>
 

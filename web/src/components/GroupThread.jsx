@@ -77,7 +77,7 @@ export function GroupThread({ groupId, onBack, onGroupsChanged, onLeft }) {
       }
     } catch (err) {
       if (!silent) {
-        setError(err.message || 'Group load nahi hua.');
+        setError(err.message || 'Could not load the group.');
         setGroup(null);
         setMembers([]);
         setItems([]);
@@ -188,7 +188,7 @@ export function GroupThread({ groupId, onBack, onGroupsChanged, onLeft }) {
     if (!editing || editBusy) return;
     const body = editing.body.trim();
     if (!body) {
-      toastRef.current('Message khali nahi ho sakti.', 'error');
+      toastRef.current('Message cannot be empty.', 'error');
       return;
     }
     setEditBusy(true);
@@ -299,7 +299,7 @@ export function GroupThread({ groupId, onBack, onGroupsChanged, onLeft }) {
       <div className="msg-empty">
         <span className="icon-wrap"><Users size={24} /></span>
         <h3>Group unavailable</h3>
-        <p>{error || 'This group may have been deleted ya aap member nahi hain.'}</p>
+        <p>{error || 'This group may have been deleted, or you are not a member.'}</p>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>Back to inbox</button>
       </div>
     );
@@ -339,7 +339,7 @@ export function GroupThread({ groupId, onBack, onGroupsChanged, onLeft }) {
           <div className="msg-thread-empty">
             <Users size={34} />
             <strong>Welcome to {group.name}</strong>
-            <span>Group me pehla message bhejein — sab members ko dikhega.</span>
+            <span>Send the first message in this group — every member will see it.</span>
           </div>
         ) : (
           items.map((message, index) => {
@@ -541,7 +541,7 @@ export function GroupThread({ groupId, onBack, onGroupsChanged, onLeft }) {
                 </div>
                 {addSearching && <div className="msg-list-loading"><Spinner /></div>}
                 {addQuery.trim() && !addSearching && addResults.length === 0 && (
-                  <p className="group-hint">Koi naya user nahi mila.</p>
+                  <p className="group-hint">No new user found.</p>
                 )}
                 {addResults.map((person) => (
                   <div key={person.id} className="group-member-row">

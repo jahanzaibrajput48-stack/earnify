@@ -2,7 +2,7 @@
   "name": "earnify",
   "version": "1.0.0",
   "private": true,
-  "description": "Earnify — social video (Reels, Live, Stories), EarnCoin (EFY) rewards, wallet, messages and creator earnings.",
+  "description": "Earnify — social video, EarnCoin rewards, P2P wallet, stock trading and two-phase ads.",
   "scripts": {
     "install:all": "npm install && npm --prefix server install && npm --prefix web install",
     "dev": "concurrently -n api,web -c rose,yellow \"npm --prefix server run dev\" \"npm --prefix web run dev\"",

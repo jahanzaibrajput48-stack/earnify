@@ -30,7 +30,7 @@ async function request(path, { method = 'GET', body, headers = {}, raw = false, 
     response = await fetch(`/api${path}`, options);
   } catch (err) {
     if (err?.name === 'AbortError') {
-      throw new ApiError('Request time out ho gayi — internet dheemi lag rahi hai. Dobara try karein.', 'TIMEOUT', null, 0);
+      throw new ApiError('Request timed out — your internet seems slow. Please try again.', 'TIMEOUT', null, 0);
     }
     throw new ApiError('Cannot reach the Earnify server. Is the API running?', 'NETWORK_ERROR', null, 0);
   } finally {

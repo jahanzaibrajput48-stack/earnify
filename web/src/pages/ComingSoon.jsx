@@ -40,7 +40,7 @@ export function ComingSoon() {
   const copy = async (field, value) => {
     const ok = await copyText(value);
     if (!ok) {
-      setError('Clipboard available nahi hai — value select karke manually copy karein.');
+      setError('Clipboard is not available — select the value and copy it manually.');
       return;
     }
     setCopied(field);
@@ -53,11 +53,11 @@ export function ComingSoon() {
     const cleanUsername = username.trim().toLowerCase();
     const cleanContact = contact.trim();
     if (cleanUsername.length < 3) {
-      setError('Username kam se kam 3 characters ka hona chahiye.');
+      setError('Username must be at least 3 characters.');
       return;
     }
     if (cleanContact.length < 5) {
-      setError('Email ya mobile number likhein.');
+      setError('Enter an email or mobile number.');
       return;
     }
     setBusy(true);
@@ -71,7 +71,7 @@ export function ComingSoon() {
       setUsername('');
       setContact('');
     } catch (err) {
-      setError(err.message || 'Account save nahi ho saka. Dobara try karein.');
+      setError(err.message || 'Account could not be saved. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -88,11 +88,11 @@ export function ComingSoon() {
   return (
     <div className="cs-screen" role="main">
       <div className="cs-card">
-        <img className="cs-logo" src="/icon-512-v3.png" alt="Earnify" draggable="false" />
-        <span className="cs-eyebrow">Launch jald aa raha hai</span>
+        <img className="cs-logo" src="/icon-512-v4.png" alt="Earnify" draggable="false" />
+        <span className="cs-eyebrow">Launching soon</span>
         <h1 className="cs-title">Coming Soon</h1>
         <p className="cs-sub">
-          Watch reels, earn EFY points aur grow as a creator. App abhi launch ho raha hai — apna account abhi reserve karo.
+          Watch reels, earn EFY points and grow as a creator. The app is launching soon — reserve your account now.
         </p>
 
         {saved ? (
@@ -101,7 +101,7 @@ export function ComingSoon() {
               <span className="cs-check"><Check size={14} /></span>
               <div>
                 <strong>Account reserved</strong>
-                <span>Ye details server par save ho gayi hain.</span>
+                <span>These details are saved on the server.</span>
               </div>
             </div>
             <div className="cs-rows">
@@ -130,15 +130,15 @@ export function ComingSoon() {
             </div>
             {error && <div className="cs-error">{error}</div>}
             <p className="cs-note">
-              Launch par isi account se shuru karo. Ye details is device par bhi save hain — screenshot bhi rakh lo.
+              Start with this account at launch. These details are also saved on this device — keep a screenshot too.
             </p>
             <button type="button" className="cs-link-btn" onClick={reset}>
-              Doosra account reserve karein
+              Reserve another account
             </button>
           </div>
         ) : (
           <form className="cs-form" onSubmit={submit} autoComplete="off">
-            <div className="cs-form-title">Launch se pehle account reserve karein</div>
+            <div className="cs-form-title">Reserve your account before launch</div>
             <div className="cs-field">
               <label htmlFor="cs-username">Username</label>
               <input
@@ -152,12 +152,12 @@ export function ComingSoon() {
               />
             </div>
             <div className="cs-field">
-              <label htmlFor="cs-contact">Email ya mobile number</label>
+              <label htmlFor="cs-contact">Email or mobile number</label>
               <input
                 id="cs-contact"
                 value={contact}
                 onChange={(event) => setContact(event.target.value)}
-                placeholder="you@example.com ya 03xx-xxxxxxx"
+                placeholder="you@example.com or 03xx-xxxxxxx"
                 maxLength={160}
                 autoCapitalize="none"
                 spellCheck={false}
@@ -167,14 +167,14 @@ export function ComingSoon() {
             <button type="submit" className="cs-submit" disabled={busy}>
               {busy ? 'Saving…' : 'Reserve my account'}
             </button>
-            <p className="cs-form-note">Server par aapka Account ID aur unique EFY address save ho jayega.</p>
+            <p className="cs-form-note">Your Account ID and unique EFY address will be saved on the server.</p>
           </form>
         )}
 
         <ApkDownloadLink className="apk-download-cs" label="Download Android APK" />
 
         <div className="cs-foot">
-          <ShieldCheck size={12} /> 18+ only · EFY in-app reward points hain, guaranteed income nahi.
+          <ShieldCheck size={12} /> 18+ only · EFY are in-app reward points, not guaranteed income.
         </div>
       </div>
     </div>

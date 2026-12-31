@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowDownCircle, ArrowDownLeft, ArrowUpCircle, BadgeCheck, Check, ChevronRight,
-  Copy, Gift, Info, LineChart, Lock, Mail, RefreshCw, Rocket, Send, ShieldCheck, Smartphone, Sparkles, Wallet,
+  Copy, Gem, Gift, Info, LineChart, Lock, Mail, RefreshCw, Rocket, Send, ShieldCheck, Smartphone, Sparkles, Wallet,
 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useApp } from '../context/AppContext.jsx';
@@ -29,14 +29,33 @@ const TX_LABELS = {
   daily_bonus: 'Daily streak bonus',
   boost_spend: 'Content boost',
   creator_earning: 'Creator earnings',
+  agency_commission: 'Agency commission',
+  first_gift_bonus: 'First gift bonus',
+  gift_received: 'Gift received',
+  gift_sent: 'Gift sent',
+  super_chat_received: 'Super chat received',
+  super_chat_sent: 'Super chat sent',
+  race_win: 'Gift race win',
+  race_loss: 'Gift race loss',
+  convert_to_diamond: 'Converted to Diamond',
+  diamond_convert_in: 'Diamond conversion',
+  diamond_deposit: 'Diamond recharge',
+  diamond_withdrawal: 'Diamond withdrawal',
+  diamond_withdrawal_refund: 'Diamond withdrawal refunded',
+  diamond_gift_sent: 'Diamond gift sent',
+  diamond_gift_received: 'Diamond gift received',
+  diamond_admin_adjustment: 'Diamond adjustment',
 };
 
-const CREDIT_TYPES = ['ad_reward', 'creator_earning', 'p2p_receive', 'deposit', 'withdrawal_refund', 'stock_sell', 'welcome_bonus', 'referral_bonus', 'referral_commission', 'daily_bonus'];
+const CREDIT_TYPES = ['ad_reward', 'creator_earning', 'agency_commission', 'gift_received', 'first_gift_bonus', 'super_chat_received', 'race_win', 'p2p_receive', 'deposit', 'withdrawal_refund', 'stock_sell', 'welcome_bonus', 'referral_bonus', 'referral_commission', 'daily_bonus', 'diamond_deposit', 'diamond_convert_in', 'diamond_gift_received', 'diamond_withdrawal_refund'];
 
 const FILTERS = [
   { key: '', label: 'All' },
   { key: 'ad_reward', label: 'Ad rewards' },
   { key: 'creator_earning', label: 'Creator earnings' },
+  { key: 'agency_commission', label: 'Agency commissions' },
+  { key: 'gift_received', label: 'Gifts received' },
+  { key: 'first_gift_bonus', label: 'First gift bonus' },
   { key: 'daily_bonus', label: 'Streak bonuses' },
   { key: 'referral_bonus', label: 'Referral bonuses' },
   { key: 'referral_commission', label: 'Referral commissions' },
@@ -45,15 +64,21 @@ const FILTERS = [
   { key: 'p2p_receive', label: 'P2P received' },
   { key: 'deposit', label: 'Deposits' },
   { key: 'withdrawal', label: 'Withdrawals' },
+  { key: 'diamond_convert_in', label: 'Diamond conversions' },
+  { key: 'diamond_deposit', label: 'Diamond recharges' },
+  { key: 'diamond_withdrawal', label: 'Diamond withdrawals' },
+  { key: 'diamond_gift_sent', label: 'Diamond gifts sent' },
 ];
 
 function TxIcon({ type }) {
   if (type === 'ad_reward') return <Sparkles size={14} />;
   if (type === 'p2p_send') return <Send size={14} />;
   if (type === 'p2p_receive') return <ArrowDownLeft size={14} />;
-  if (type === 'deposit') return <ArrowDownCircle size={14} />;
-  if (type === 'withdrawal') return <ArrowUpCircle size={14} />;
-  if (type === 'welcome_bonus' || type === 'daily_bonus' || type === 'referral_bonus' || type === 'referral_commission') return <Gift size={14} />;
+  if (type === 'deposit' || type === 'diamond_deposit') return <ArrowDownCircle size={14} />;
+  if (type === 'withdrawal' || type === 'diamond_withdrawal') return <ArrowUpCircle size={14} />;
+  if (type === 'convert_to_diamond' || type === 'diamond_convert_in') return <RefreshCw size={14} />;
+  if (type === 'diamond_gift_sent' || type === 'diamond_gift_received' || type === 'diamond_withdrawal_refund' || type === 'diamond_admin_adjustment') return <Gem size={14} />;
+  if (type === 'welcome_bonus' || type === 'daily_bonus' || type === 'referral_bonus' || type === 'referral_commission' || type === 'agency_commission' || type === 'first_gift_bonus' || type === 'gift_received') return <Gift size={14} />;
   if (type === 'boost_spend') return <Rocket size={14} />;
   return <LineChart size={14} />;
 }
@@ -81,6 +106,7 @@ function progressPct(current, target) {
 
 export function WalletPage() {
   const { user, me, toast, refreshMe } = useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -97,6 +123,12 @@ export function WalletPage() {
   const [recipientMode, setRecipientMode] = useState('username');
   const [note, setNote] = useState('');
   const [serviceId, setServiceId] = useState('');
+  const [packageId, setPackageId] = useState('');
+  const [rechargeCurrency, setRechargeCurrency] = useState('pkr');
+  const [moneyCurrency, setMoneyCurrency] = useState('pkr');
+  const [moneyAmount, setMoneyAmount] = useState('');
+  const [calcDiamonds, setCalcDiamonds] = useState('');
+  const [calcMoney, setCalcMoney] = useState('');
   const [senderAccount, setSenderAccount] = useState('');
   const [reference, setReference] = useState('');
   const [payoutAccount, setPayoutAccount] = useState('');
@@ -201,8 +233,8 @@ export function WalletPage() {
   const creatorActionsLocked = data ? data.settings?.canWithdraw === false : false;
 
   const openAction = (next, prefill = '') => {
-    if ((next === 'withdraw' || next === 'send') && creatorActionsLocked) {
-      toast('Send aur Withdraw sirf verified (monetized) creators ke liye hain. Deposit abhi available hai.', 'info');
+    if ((next === 'withdraw' || next === 'send' || next === 'dwithdraw') && creatorActionsLocked) {
+      toast('Send and Withdraw are for verified (monetized) creators only. Deposit, convert and Diamond recharge are available now.', 'info');
       return;
     }
     setAction(next);
@@ -212,17 +244,24 @@ export function WalletPage() {
     setRecipientMode('username');
     setQuote(null);
     setSenderAccount('');
+    setMoneyAmount('');
     setReference('');
     setPayoutAccount('');
     setAccountTitle('');
     setServiceId('');
+    setPackageId('');
+    setRechargeCurrency('pkr');
     const list = data?.services || [];
-    if (next === 'deposit') {
+    if (next === 'deposit' || next === 'recharge') {
       const first = list.find((item) => item.depositEnabled && item.ready) || list.find((item) => item.depositEnabled);
       setServiceId(first?.id || '');
-    } else if (next === 'withdraw') {
+    } else if (next === 'withdraw' || next === 'dwithdraw') {
       const first = list.find((item) => item.withdrawEnabled);
       setServiceId(first?.id || '');
+    }
+    if (next === 'recharge') {
+      const firstPack = (data?.diamondPackages || [])[0];
+      setPackageId(firstPack?.id || '');
     }
     if (next === 'send' && prefill) {
       setRecipient(prefill);
@@ -236,6 +275,14 @@ export function WalletPage() {
     setQuote(null);
   };
 
+  useEffect(() => {
+    const requested = searchParams.get('action');
+    if (!data || (requested !== 'recharge' && requested !== 'convert')) return;
+    openAction(requested);
+    setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, searchParams, setSearchParams]);
+
   const copyServiceDetail = async (label, value) => {
     const ok = await copyText(value);
     if (ok) toast(`${label} copied`);
@@ -245,24 +292,74 @@ export function WalletPage() {
   const submitAction = async (event) => {
     event.preventDefault();
     if (busy || !action) return;
-    if ((action === 'send' || action === 'withdraw') && creatorActionsLocked) {
-      toast('Send aur Withdraw sirf verified (monetized) creators ke liye hain. Deposit abhi available hai.', 'info');
+    if ((action === 'send' || action === 'withdraw' || action === 'dwithdraw') && creatorActionsLocked) {
+      toast('Send and Withdraw are for verified (monetized) creators only. Deposit, convert and Diamond recharge are available now.', 'info');
       setAction(null);
-      return;
-    }
-    if (!(Number(amount) > 0)) {
-      toast('Enter a valid EFY amount.', 'error');
       return;
     }
     const serviceList = data?.services || [];
     const service = serviceList.find((item) => item.id === serviceId) || null;
-    if ((action === 'deposit' || action === 'withdraw') && !service) {
-      toast('Payment service select karein.', 'error');
+    if (action === 'recharge') {
+      const pack = (data?.diamondPackages || []).find((item) => item.id === packageId);
+      if (!pack) {
+        toast('Choose a Diamond recharge package.', 'error');
+        return;
+      }
+      if (!service) {
+        toast('Select a payment service.', 'error');
+        return;
+      }
+      if (!service.ready) {
+        toast(`Admin has not added ${service.name} account details yet.`, 'error');
+        return;
+      }
+      setBusy(true);
+      try {
+        const result = await api.post('/wallet/diamond-recharge', {
+          packageId: pack.id,
+          currency: rechargeCurrency,
+          serviceId: service.id,
+          senderAccount: senderAccount.trim() || undefined,
+          reference: reference.trim() || undefined,
+        });
+        toast(result?.message || 'Diamond recharge request submitted — awaiting admin approval.');
+        setAction(null);
+        await loadWallet({ silent: true });
+        await loadTx(1, txFilter);
+        refreshMe();
+      } catch (error) {
+        toast(error.message, 'error');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (!(Number(amount) > 0)) {
+      toast(action === 'dwithdraw' ? 'Enter a valid Diamond EFY amount.' : 'Enter a valid EFY amount.', 'error');
+      return;
+    }
+    if ((action === 'deposit' || action === 'withdraw' || action === 'dwithdraw') && !service) {
+      toast('Select a payment service.', 'error');
       return;
     }
     if (action === 'deposit' && !service.ready) {
-      toast(`${service.name} ki account details admin ne abhi add nahi ki.`, 'error');
+      toast(`Admin has not added ${service.name} account details yet.`, 'error');
       return;
+    }
+    if (action === 'dwithdraw') {
+      const diamondMin = Number(data?.settings?.diamondWithdrawalMin ?? 10);
+      if (Number(amount) < diamondMin) {
+        toast(`Minimum Diamond withdrawal is ${formatEfy(diamondMin)} Diamond EFY.`, 'error');
+        return;
+      }
+      if (payoutAccount.trim().length < 4) {
+        toast(`Enter your ${service.name} account number / IBAN.`, 'error');
+        return;
+      }
+      if (accountTitle.trim().length < 2) {
+        toast('Enter the account title (registered name).', 'error');
+        return;
+      }
     }
     if (action === 'withdraw') {
       if (Number(amount) < withdrawalMin) {
@@ -270,11 +367,11 @@ export function WalletPage() {
         return;
       }
       if (payoutAccount.trim().length < 4) {
-        toast(`Apna ${service.name} account number / IBAN likhein.`, 'error');
+        toast(`Enter your ${service.name} account number / IBAN.`, 'error');
         return;
       }
       if (accountTitle.trim().length < 2) {
-        toast('Account title likhein (registered name).', 'error');
+        toast('Enter the account title (registered name).', 'error');
         return;
       }
     }
@@ -295,6 +392,17 @@ export function WalletPage() {
       } else if (action === 'send') {
         const result = await api.post('/wallet/send', { recipient: recipient.trim(), amount, note: note.trim() || undefined });
         toast(`Sent ${formatEfy(amount)} EFY to @${result.recipient.username}`);
+      } else if (action === 'convert') {
+        const result = await api.post('/wallet/convert', { amount });
+        toast(result?.message || 'Converted to Diamond EFY.');
+      } else if (action === 'dwithdraw') {
+        const result = await api.post('/wallet/diamond-withdraw', {
+          amount,
+          serviceId: service.id,
+          payoutAccount: payoutAccount.trim(),
+          accountTitle: accountTitle.trim(),
+        });
+        toast(result?.message || 'Diamond withdrawal queued for finance review.');
       } else {
         const result = await api.post('/wallet/withdraw', {
           amount,
@@ -331,21 +439,113 @@ export function WalletPage() {
   const depositPaused = data ? data.settings.depositEnabled === false : true;
   const disabledDeposit = depositPaused;
   const withdrawalMin = Number(data?.settings?.withdrawalMinEfy ?? 10);
+  const diamondSettings = data?.settings || {};
+  const diamondEnabled = diamondSettings.diamondEnabled !== false;
+  const diamondPackages = data?.diamondPackages || [];
+  const convertEnabled = diamondEnabled && diamondSettings.diamondConvertEnabled !== false;
+  const convertRate = Number(diamondSettings.diamondConvertRate ?? 100);
+  const convertFeePct = Number(diamondSettings.diamondConvertFeePercent ?? 2);
+  const convertMin = Number(diamondSettings.diamondConvertMinEfy ?? 100);
+  const convertMax = Number(diamondSettings.diamondConvertMaxEfy ?? 100000);
+  const rechargeEnabled = diamondEnabled && diamondSettings.diamondDepositEnabled !== false;
+  const diamondWithdrawalEnabled = diamondEnabled && diamondSettings.diamondWithdrawalEnabled !== false;
+  const diamondWithdrawalMin = Number(diamondSettings.diamondWithdrawalMin ?? 10);
+  const diamondWithdrawalFeePct = Number(diamondSettings.diamondWithdrawalFeePercent ?? 2);
+  const diamondPricePkr = Number(diamondSettings.diamondPricePkr ?? 2.5);
+  const diamondPriceUsd = Number(diamondSettings.diamondPriceUsd ?? 0.02);
+  const diamondPrice = moneyCurrency === 'usd' ? diamondPriceUsd : diamondPricePkr;
+  const diamondWithdrawDisabled = !diamondWithdrawalEnabled || creatorActionsLocked;
+  const primaryWithdrawAction = diamondEnabled ? 'dwithdraw' : 'withdraw';
+  const primaryWithdrawDisabled = diamondEnabled ? diamondWithdrawDisabled : disabledWithdraw;
+  const handleMoneyCurrency = (next) => {
+    setMoneyCurrency(next);
+    const price = next === 'usd' ? diamondPriceUsd : diamondPricePkr;
+    const dNum = Number(amount) || 0;
+    if (action === 'dwithdraw' && dNum > 0 && price > 0) {
+      const payoutN = dNum * (1 - diamondWithdrawalFeePct / 100);
+      setMoneyAmount(String(Number((payoutN * price).toFixed(2))));
+    }
+    const cDiamonds = Number(calcDiamonds) || 0;
+    const cMoney = Number(calcMoney) || 0;
+    if (cDiamonds > 0 && price > 0) {
+      setCalcMoney(String(Number((cDiamonds * price).toFixed(2))));
+    } else if (cMoney > 0 && price > 0) {
+      setCalcDiamonds(String(Number((cMoney / price).toFixed(2))));
+    }
+  };
+  const handleDiamondAmountChange = (raw) => {
+    const value = raw.replace(/[^\d.]/g, '');
+    setAmount(value);
+    const num = Number(value) || 0;
+    if (num > 0 && diamondPrice > 0) {
+      const payoutN = num * (1 - diamondWithdrawalFeePct / 100);
+      setMoneyAmount(String(Number((payoutN * diamondPrice).toFixed(2))));
+    } else {
+      setMoneyAmount('');
+    }
+  };
+  const handleMoneyAmountChange = (raw) => {
+    const value = raw.replace(/[^\d.]/g, '');
+    setMoneyAmount(value);
+    const num = Number(value) || 0;
+    const keep = 1 - diamondWithdrawalFeePct / 100;
+    if (num > 0 && diamondPrice > 0 && keep > 0) {
+      const needed = Math.ceil((num / diamondPrice / keep) * 100) / 100;
+      setAmount(String(needed));
+    } else {
+      setAmount('');
+    }
+  };
+  const handleCalcDiamondsChange = (raw) => {
+    const value = raw.replace(/[^\d.]/g, '');
+    setCalcDiamonds(value);
+    const num = Number(value) || 0;
+    setCalcMoney(num > 0 && diamondPrice > 0 ? String(Number((num * diamondPrice).toFixed(2))) : '');
+  };
+  const handleCalcMoneyChange = (raw) => {
+    const value = raw.replace(/[^\d.]/g, '');
+    setCalcMoney(value);
+    const num = Number(value) || 0;
+    setCalcDiamonds(num > 0 && diamondPrice > 0 ? String(Number((num / diamondPrice).toFixed(2))) : '');
+  };
   const services = data?.services || [];
   const depositServices = services.filter((item) => item.depositEnabled);
   const withdrawServices = services.filter((item) => item.withdrawEnabled);
-  const activeServices = action === 'deposit' ? depositServices : action === 'withdraw' ? withdrawServices : [];
+  const activeServices = action === 'deposit' || action === 'recharge'
+    ? depositServices
+    : (action === 'withdraw' || action === 'dwithdraw' ? withdrawServices : []);
   const selectedService = activeServices.find((item) => item.id === serviceId) || null;
+  const selectedPackage = diamondPackages.find((item) => item.id === packageId) || null;
+  const selectedPackagePrice = selectedPackage
+    ? Number(rechargeCurrency === 'usd' ? selectedPackage.priceUsd : selectedPackage.pricePkr)
+    : 0;
   const readyDepositNames = depositServices.filter((item) => item.ready).map((item) => item.name);
-  const withdrawDetailsMissing = action === 'withdraw'
+  const withdrawDetailsMissing = (action === 'withdraw' || action === 'dwithdraw')
     && (!selectedService || payoutAccount.trim().length < 4 || accountTitle.trim().length < 2);
   const depositBlocked = action === 'deposit'
     && (disabledDeposit || !selectedService || !selectedService.ready);
+  const rechargeBlocked = action === 'recharge'
+    && (!rechargeEnabled || !selectedPackage || !selectedService || !selectedService.ready);
+  const convertAmount = Number(amount) || 0;
+  const convertFee = convertAmount * convertFeePct / 100;
+  const convertNet = convertAmount - convertFee;
+  const convertDiamonds = convertRate > 0 ? convertNet / convertRate : 0;
+  const convertBlocked = action === 'convert'
+    && (!convertEnabled || (convertAmount > 0 && (convertAmount < convertMin || convertAmount > convertMax)));
+  const diamondWithdrawAmount = Number(amount) || 0;
+  const diamondWithdrawFee = diamondWithdrawAmount * diamondWithdrawalFeePct / 100;
+  const diamondWithdrawPayout = diamondWithdrawAmount - diamondWithdrawFee;
+  const dWithdrawBlocked = action === 'dwithdraw'
+    && (diamondWithdrawDisabled || withdrawDetailsMissing || (diamondWithdrawAmount > 0 && diamondWithdrawAmount < diamondWithdrawalMin) || (diamondWithdrawAmount > 0 && diamondWithdrawPayout <= 0));
   const belowMin = action === 'withdraw' && Number(amount) > 0 && Number(amount) < withdrawalMin;
+  const diamondBelowMin = action === 'dwithdraw' && diamondWithdrawAmount > 0 && diamondWithdrawAmount < diamondWithdrawalMin;
   const actionMeta = {
     deposit: { title: 'Add EFY to your wallet', subtitle: 'Deposit requests are reviewed by the admin before funds are credited.', cta: 'Request deposit', icon: ArrowDownCircle },
     send: { title: 'Send EFY', subtitle: 'Transfer to any Earnify address, username, or user ID.', cta: 'Send EFY', icon: Send },
     withdraw: { title: 'Withdraw EFY', subtitle: `Withdrawals are reviewed by finance. Minimum ${formatEfy(withdrawalMin)} EFY.`, cta: 'Queue withdrawal', icon: ArrowUpCircle },
+    convert: { title: 'Convert Golden EFY to Diamond', subtitle: `One-way conversion. ${formatEfy(convertRate)} golden EFY = 1 Diamond EFY · ${convertFeePct}% conversion fee.`, cta: 'Convert to Diamond', icon: RefreshCw },
+    recharge: { title: 'Recharge Diamond EFY', subtitle: 'Choose a package, transfer payment manually, then admin approves and credits your Diamond balance.', cta: 'Submit recharge request', icon: Gem },
+    dwithdraw: { title: 'Withdraw Diamond EFY', subtitle: `Withdrawals are reviewed by finance. Minimum ${formatEfy(diamondWithdrawalMin)} Diamond EFY · ${diamondWithdrawalFeePct}% fee.`, cta: 'Queue Diamond withdrawal', icon: ArrowUpCircle },
   }[action] || {};
 
   if (loading) {
@@ -372,19 +572,19 @@ export function WalletPage() {
         <PageHead
           eyebrow={<span className="eyebrow"><Lock size={12} /> Wallet paused</span>}
           title="Wallet temporarily paused"
-          sub="Admin ne wallet ko temporarily lock kiya hai."
+          sub="Admin has temporarily locked the wallet."
         />
         <div className="wallet-lock card">
           <div className="wallet-lock-head">
             <span className="wallet-lock-icon"><Lock size={20} /></span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <strong>Wallet paused by admin</strong>
-              <span>Deposits, P2P transfers aur withdrawals tab tak band hain jab tak admin wallet dobara open na kare.</span>
+              <span>Deposits, P2P transfers and withdrawals are paused until the admin unlocks the wallet.</span>
             </div>
           </div>
           <div className="row between" style={{ gap: 8 }}>
             <p className="fs-9 muted" style={{ margin: 0, lineHeight: 1.55 }}>
-              Ye pause sab members par lagu hai. Thodi der baad refresh karein.
+              This pause applies to all members. Refresh again in a little while.
             </p>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => loadWallet()}>
               <RefreshCw size={13} /> Refresh
@@ -533,6 +733,21 @@ export function WalletPage() {
                 {copied ? <Check size={13} /> : <Copy size={13} />}
               </button>
             </div>
+            {diamondEnabled && (
+              <div className="wallet-address wallet-address-diamond" style={{ marginTop: 10 }}>
+                <span className="addr-label"><Gem size={12} /> Diamond EFY</span>
+                <strong className="addr-value">
+                  {formatEfy(data.wallet.diamondBalance)} <small>Diamond</small>
+                </strong>
+                {Number(data.summary.diamondPendingWithdrawals || 0) > 0 ? (
+                  <span className="addr-hint">{formatEfy(data.summary.diamondPendingWithdrawals)} pending withdrawal</span>
+                ) : Number(data.summary.diamondPendingDeposits || 0) > 0 ? (
+                  <span className="addr-hint">{formatEfy(data.summary.diamondPendingDeposits)} pending recharge</span>
+                ) : (
+                  <span className="addr-hint">Convert · Recharge · Gift · Withdraw</span>
+                )}
+              </div>
+            )}
           </div>
           <div className="balance-actions">
             <button type="button" className="btn btn-gold" onClick={() => openAction('deposit')} disabled={disabledDeposit}>
@@ -541,8 +756,8 @@ export function WalletPage() {
             <button type="button" className="btn btn-primary" onClick={() => openAction('send')} disabled={creatorActionsLocked}>
               <Send size={14} /> Send
             </button>
-            <button type="button" className="btn btn-ghost" onClick={() => openAction('withdraw')} disabled={disabledWithdraw}>
-              <ArrowUpCircle size={14} /> Withdraw
+            <button type="button" className="btn btn-ghost" onClick={() => openAction(primaryWithdrawAction)} disabled={primaryWithdrawDisabled}>
+              <ArrowUpCircle size={14} /> {diamondEnabled ? 'Withdraw Diamond' : 'Withdraw'}
             </button>
           </div>
         </div>
@@ -583,6 +798,23 @@ export function WalletPage() {
             <span className="summary-icon"><Lock size={13} /></span>
             <div className="meta"><span>Fees paid · {data.settings.platformFeePercent.toFixed(2)}% split</span><strong>{formatEfy(data.summary.feesPaid)} EFY</strong></div>
           </div>
+          {diamondEnabled && (
+            <>
+              <div className="summary-divider" />
+              <div className="summary-row">
+                <span className="summary-icon gold"><Gem size={14} /></span>
+                <div className="meta"><span>Diamond balance</span><strong>{formatEfy(data.wallet.diamondBalance)} Diamond</strong></div>
+              </div>
+              <div className="summary-row" style={{ borderTop: 0, paddingTop: 0 }}>
+                <span className="summary-icon gold"><RefreshCw size={13} /></span>
+                <div className="meta"><span>Gold converted to Diamond</span><strong>{formatEfy(data.summary.goldConverted || 0)} EFY → {formatEfy(data.summary.diamondsConverted || 0)} Diamond</strong></div>
+              </div>
+              <div className="summary-row" style={{ borderTop: 0, paddingTop: 0 }}>
+                <span className="summary-icon"><ArrowUpCircle size={13} /></span>
+                <div className="meta"><span>Diamond withdrawn</span><strong>{formatEfy(data.summary.diamondWithdrawn || 0)} Diamond</strong></div>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -619,19 +851,116 @@ export function WalletPage() {
           <strong>Send EFY</strong>
           <span>{creatorActionsLocked ? 'Verified creators only' : 'Address, username, or ID'}</span>
         </button>
-        <button type="button" className={cx('wallet-action-tile rose', creatorActionsLocked && 'is-locked')} onClick={() => openAction('withdraw')}>
-          <span className="tile-icon">{creatorActionsLocked ? <Lock size={16} /> : <ArrowUpCircle size={16} />}</span>
-          <strong>Withdraw</strong>
-          <span>{creatorActionsLocked ? 'Verified creators only' : disabledWithdraw ? 'Kill-switch active' : `Min ${formatEfy(withdrawalMin)} EFY`}</span>
-        </button>
+        {diamondEnabled ? (
+          <button type="button" className={cx('wallet-action-tile rose', diamondWithdrawDisabled && 'is-locked')} onClick={() => openAction('dwithdraw')}>
+            <span className="tile-icon">{diamondWithdrawDisabled ? <Lock size={16} /> : <ArrowUpCircle size={16} />}</span>
+            <strong>Withdraw Diamond</strong>
+            <span>{creatorActionsLocked ? 'Verified creators only' : !diamondWithdrawalEnabled ? 'Paused by platform' : `Min ${formatEfy(diamondWithdrawalMin)} Diamond · fee ${diamondWithdrawalFeePct}% · Rs ${diamondPricePkr.toFixed(2)}/Diamond`}</span>
+          </button>
+        ) : (
+          <button type="button" className={cx('wallet-action-tile rose', creatorActionsLocked && 'is-locked')} onClick={() => openAction('withdraw')}>
+            <span className="tile-icon">{creatorActionsLocked ? <Lock size={16} /> : <ArrowUpCircle size={16} />}</span>
+            <strong>Withdraw</strong>
+            <span>{creatorActionsLocked ? 'Verified creators only' : disabledWithdraw ? 'Kill-switch active' : `Min ${formatEfy(withdrawalMin)} EFY`}</span>
+          </button>
+        )}
       </div>
+
+      {diamondEnabled && (
+        <div className="wallet-actions-grid" style={{ marginTop: 10 }}>
+          <button type="button" className={cx('wallet-action-tile', !convertEnabled && 'is-locked')} onClick={() => openAction('convert')}>
+            <span className="tile-icon">{convertEnabled ? <RefreshCw size={16} /> : <Lock size={16} />}</span>
+            <strong>Convert to Diamond</strong>
+            <span>{!convertEnabled ? 'Paused by platform' : `${formatEfy(convertMin)}–${formatEfy(convertMax)} EFY · fee ${convertFeePct}%`}</span>
+          </button>
+          <button
+            type="button"
+            className={cx('wallet-action-tile gold', !rechargeEnabled && 'is-locked')}
+            onClick={() => {
+              if (!rechargeEnabled) {
+                toast('Diamond recharge is paused by the finance team.', 'warning');
+                return;
+              }
+              openAction('recharge');
+            }}
+          >
+            <span className="tile-icon">{rechargeEnabled ? <Gem size={16} /> : <Lock size={16} />}</span>
+            <strong>Recharge Diamond</strong>
+            <span>{!rechargeEnabled ? 'Paused by platform' : diamondPackages.length > 0 ? `${diamondPackages.length} package${diamondPackages.length > 1 ? 's' : ''} · PKR / USD` : 'No packages yet'}</span>
+          </button>
+        </div>
+      )}
+
+      {diamondEnabled && (
+        <div className="card" style={{ marginTop: 14 }}>
+          <div className="card-head" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h3><Gem size={14} /> Diamond ↔ Money converter</h3>
+              <p className="sub">
+                Admin price: 1 Diamond EFY = Rs {diamondPricePkr.toFixed(2)} / ${diamondPriceUsd.toFixed(2)}. Enter Diamonds or money — the other amount updates automatically.
+              </p>
+            </div>
+            <div className="send-recipient-tabs" style={{ marginBottom: 0 }}>
+              {[['pkr', 'PKR (Rs)'], ['usd', 'USD ($)']].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={moneyCurrency === key ? 'active' : ''}
+                  onClick={() => handleMoneyCurrency(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="card-body" style={{ paddingTop: 10 }}>
+            <div className="form-grid">
+              <div className="field">
+                <label>Diamond EFY amount</label>
+                <input
+                  inputMode="decimal"
+                  className="input mono"
+                  placeholder="100"
+                  value={calcDiamonds}
+                  onChange={(event) => handleCalcDiamondsChange(event.target.value)}
+                  autoComplete="off"
+                />
+                <span className="fs-9 muted" style={{ display: 'block', marginTop: 3 }}>
+                  Diamond EFY
+                </span>
+              </div>
+              <div className="field">
+                <label>Money amount <span className="hint">{moneyCurrency === 'usd' ? 'USD ($)' : 'PKR (Rs)'}</span></label>
+                <input
+                  inputMode="decimal"
+                  className="input mono"
+                  placeholder={moneyCurrency === 'usd' ? '2.00' : '250'}
+                  value={calcMoney}
+                  onChange={(event) => handleCalcMoneyChange(event.target.value)}
+                  autoComplete="off"
+                />
+                <span className="fs-9 muted" style={{ display: 'block', marginTop: 3 }}>
+                  {moneyCurrency === 'usd' ? 'USD ($)' : 'PKR (Rs)'}
+                </span>
+              </div>
+            </div>
+            {(Number(calcDiamonds) > 0 || Number(calcMoney) > 0) && (
+              <div className="quote-box" style={{ marginTop: 10 }}>
+                <div className="quote-row"><span>Diamond EFY</span><strong>{formatEfy(calcDiamonds || 0)} Diamond</strong></div>
+                <div className="quote-row"><span>PKR value</span><strong>Rs {(Number(calcDiamonds || 0) * diamondPricePkr).toFixed(2)}</strong></div>
+                <div className="quote-row total"><span>USD value</span><strong>${(Number(calcDiamonds || 0) * diamondPriceUsd).toFixed(2)}</strong></div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {creatorActionsLocked && (
         <div className="admin-banner" style={{ marginTop: 14 }}>
           <BadgeCheck size={15} />
           <div>
-            <strong>Sirf deposit option available hai</strong>
-            <span>Send aur Withdraw sirf verified (monetized) creators ke liye on hote hain. Deposit abhi bhi open hai — creator verification approve hone par Send aur Withdraw unlock ho jayenge.</span>
+            <strong>Creator-only actions are locked</strong>
+            <span>Send and Withdraw are enabled only for verified (monetized) creators. Deposit, Gold → Diamond convert and Diamond recharge stay open — creator verification unlocks Send and both withdrawal types.</span>
           </div>
         </div>
       )}
@@ -700,7 +1029,7 @@ export function WalletPage() {
                           <td>
                             <div className={cx('tx-amount', credit ? 'in' : 'out')}>
                               {signedAmount(tx.type, tx.amount)}
-                              <small>EFY</small>
+                              <small>{tx.currency === 'diamond' ? 'Diamond' : 'EFY'}</small>
                             </div>
                           </td>
                           <td className="mono fs-10">{formatEfy(tx.fee)}</td>
@@ -792,8 +1121,8 @@ export function WalletPage() {
             <button
               type="submit"
               form="wallet-action-form"
-              className={cx('btn', action === 'deposit' ? 'btn-gold' : action === 'withdraw' ? 'btn-danger' : 'btn-primary')}
-              disabled={busy || (action === 'withdraw' && (disabledWithdraw || withdrawDetailsMissing)) || depositBlocked || belowMin}
+              className={cx('btn', action === 'deposit' || action === 'recharge' ? 'btn-gold' : (action === 'withdraw' || action === 'dwithdraw') ? 'btn-danger' : 'btn-primary')}
+              disabled={busy || depositBlocked || rechargeBlocked || convertBlocked || belowMin || diamondBelowMin || dWithdrawBlocked || (action === 'withdraw' && (disabledWithdraw || withdrawDetailsMissing))}
             >
               {busy ? <><Spinner /> Processing…</> : actionMeta.cta}
             </button>
@@ -806,6 +1135,18 @@ export function WalletPage() {
           )}
           {action === 'withdraw' && disabledWithdraw && (
             <div className="admin-banner"><Lock size={14} /><div><strong>Withdrawals are paused</strong><span>The finance kill-switch blocks new payout requests at the API.</span></div></div>
+          )}
+          {action === 'convert' && !convertEnabled && (
+            <div className="admin-banner"><Lock size={14} /><div><strong>Conversion is paused</strong><span>Golden EFY to Diamond conversion is temporarily disabled by the finance team.</span></div></div>
+          )}
+          {action === 'recharge' && !rechargeEnabled && (
+            <div className="admin-banner"><Lock size={14} /><div><strong>Diamond recharge is paused</strong><span>New Diamond recharge requests are blocked until finance re-enables them.</span></div></div>
+          )}
+          {action === 'dwithdraw' && !diamondWithdrawalEnabled && (
+            <div className="admin-banner"><Lock size={14} /><div><strong>Diamond withdrawals are paused</strong><span>The finance kill-switch blocks new Diamond payout requests at the API.</span></div></div>
+          )}
+          {action === 'dwithdraw' && creatorActionsLocked && (
+            <div className="admin-banner"><Lock size={14} /><div><strong>Verified creators only</strong><span>Diamond withdrawal unlocks after your creator verification is approved. Convert and recharge stay available.</span></div></div>
           )}
 
           {action === 'send' && (
@@ -846,22 +1187,86 @@ export function WalletPage() {
             </>
           )}
 
-          {(action === 'withdraw' || action === 'deposit') && (
+          {action === 'recharge' && (
+            <>
+              <div className="field">
+                <span className="field-label">Choose a Diamond package</span>
+                {diamondPackages.length === 0 ? (
+                  <div className="admin-banner" style={{ marginTop: 0 }}>
+                    <Info size={14} />
+                    <div>
+                      <strong>No packages available</strong>
+                      <span>Admin has not published any Diamond recharge packages yet.</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="pay-service-grid">
+                    {diamondPackages.map((pack) => (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        className={cx('pay-service-option', packageId === pack.id && 'active')}
+                        onClick={() => setPackageId(pack.id)}
+                      >
+                        <span className="pay-service-icon"><Gem size={15} /></span>
+                        <span className="pay-service-copy">
+                          <strong>{pack.name}</strong>
+                          <small>
+                            {formatEfy(pack.totalDiamonds)} Diamond EFY
+                            {pack.bonusDiamonds > 0 ? ` (${formatEfy(pack.diamonds)} + ${formatEfy(pack.bonusDiamonds)} bonus)` : ''}
+                            {' · '}Rs {formatEfy(pack.pricePkr)} / ${Number(pack.priceUsd).toFixed(2)}
+                          </small>
+                        </span>
+                        {packageId === pack.id && <Check size={14} />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="send-recipient-tabs" style={{ marginBottom: 0 }}>
+                {[['pkr', 'Pay in PKR (Rs)'], ['usd', 'Pay in USD ($)']].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={rechargeCurrency === key ? 'active' : ''}
+                    onClick={() => setRechargeCurrency(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {selectedPackage && (
+                <div className="quote-box">
+                  <div className="quote-row"><span>Package</span><strong>{selectedPackage.name}</strong></div>
+                  <div className="quote-row"><span>Diamonds credited</span><strong>{formatEfy(selectedPackage.totalDiamonds)} Diamond EFY</strong></div>
+                  {selectedPackage.bonusDiamonds > 0 && (
+                    <div className="quote-row"><span>Bonus included</span><strong>+{formatEfy(selectedPackage.bonusDiamonds)} Diamond EFY</strong></div>
+                  )}
+                  <div className="quote-row total">
+                    <span>Amount to pay</span>
+                    <strong>{rechargeCurrency === 'usd' ? '$' : 'Rs '}{selectedPackagePrice.toFixed(rechargeCurrency === 'usd' ? 2 : 0)}</strong>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {(action === 'withdraw' || action === 'deposit' || action === 'recharge' || action === 'dwithdraw') && (
             <div className="field">
-              <span className="field-label">{action === 'deposit' ? 'Send payment to' : 'Receive payout via'}</span>
+              <span className="field-label">{action === 'deposit' || action === 'recharge' ? 'Send payment to' : 'Receive payout via'}</span>
               {activeServices.length === 0 ? (
                 <div className="admin-banner" style={{ marginTop: 0 }}>
                   <Info size={14} />
                   <div>
                     <strong>No payment service available</strong>
-                    <span>Admin ne abhi {action === 'deposit' ? 'deposit' : 'withdrawal'} ke liye koi service enable nahi ki.</span>
+                    <span>Admin has not enabled any service for {action === 'deposit' || action === 'recharge' ? 'deposit' : 'withdrawal'} yet.</span>
                   </div>
                 </div>
               ) : (
                 <div className="pay-service-grid">
                   {activeServices.map((service) => {
                     const Icon = service.kind === 'mobile_wallet' ? Smartphone : Wallet;
-                    const pending = action === 'deposit' && !service.ready;
+                    const pending = (action === 'deposit' || action === 'recharge') && !service.ready;
                     return (
                       <button
                         key={service.id}
@@ -875,7 +1280,7 @@ export function WalletPage() {
                           <small>
                             {pending
                               ? 'Account details pending'
-                              : action === 'deposit'
+                              : action === 'deposit' || action === 'recharge'
                                 ? 'Manual transfer + approval'
                                 : 'Payout after review'}
                           </small>
@@ -886,7 +1291,7 @@ export function WalletPage() {
                   })}
                 </div>
               )}
-              {action === 'deposit' && selectedService && (
+              {(action === 'deposit' || action === 'recharge') && selectedService && (
                 selectedService.ready ? (
                   <div className="pay-details-box" style={{ marginTop: 8 }}>
                     <div className="pay-details-head">
@@ -926,7 +1331,7 @@ export function WalletPage() {
                     <Info size={14} />
                     <div>
                       <strong>Account details pending</strong>
-                      <span>{selectedService.name} admin ne abhi setup nahi ki. Doosri service choose karein.</span>
+                      <span>{selectedService.name} has not been set up by the admin yet. Choose another service.</span>
                     </div>
                   </div>
                 )
@@ -934,40 +1339,118 @@ export function WalletPage() {
             </div>
           )}
 
-          <div className="amount-field" style={{ marginTop: 0 }}>
-            <label htmlFor="wallet-amount">
-              <span>Amount</span>
-              <span className="fs-9 muted">
-                {action === 'withdraw'
-                  ? `Available ${formatEfy(data.wallet.balance)} EFY · Min ${formatEfy(withdrawalMin)} EFY`
-                  : `Available ${formatEfy(data.wallet.balance)} EFY`}
-              </span>
-            </label>
-            <div className="amount-input-wrap">
-              <input
-                id="wallet-amount"
-                inputMode="decimal"
-                placeholder={action === 'withdraw' ? String(withdrawalMin) : '0.00'}
-                value={amount}
-                onChange={(event) => setAmount(event.target.value.replace(/[^\d.]/g, ''))}
-                autoComplete="off"
-              />
-              <span className="unit">EFY</span>
-              <button type="button" className="fs-9 gold-text" onClick={() => setAmount(String(data.wallet.balance))}>Max</button>
-            </div>
-          </div>
+          {action !== 'recharge' && (
+            <>
+              <div className="amount-field" style={{ marginTop: 0 }}>
+                <label htmlFor="wallet-amount">
+                  <span>{action === 'convert' ? 'Golden EFY to convert' : action === 'dwithdraw' ? 'Diamond EFY to withdraw' : 'Amount'}</span>
+                  <span className="fs-9 muted">
+                    {action === 'withdraw'
+                      ? `Available ${formatEfy(data.wallet.balance)} EFY · Min ${formatEfy(withdrawalMin)} EFY`
+                      : action === 'dwithdraw'
+                        ? `Available ${formatEfy(data.wallet.diamondBalance)} Diamond · Min ${formatEfy(diamondWithdrawalMin)} Diamond`
+                        : action === 'convert'
+                          ? `Available ${formatEfy(data.wallet.balance)} EFY · Min ${formatEfy(convertMin)} · Max ${formatEfy(convertMax)} EFY`
+                          : `Available ${formatEfy(data.wallet.balance)} EFY`}
+                  </span>
+                </label>
+                <div className="amount-input-wrap">
+                  <input
+                    id="wallet-amount"
+                    inputMode="decimal"
+                    placeholder={action === 'withdraw' ? String(withdrawalMin) : action === 'dwithdraw' ? String(diamondWithdrawalMin) : action === 'convert' ? String(convertMin) : '0.00'}
+                    value={amount}
+                    onChange={(event) => (action === 'dwithdraw'
+                      ? handleDiamondAmountChange(event.target.value)
+                      : setAmount(event.target.value.replace(/[^\d.]/g, '')))}
+                    autoComplete="off"
+                  />
+                  <span className="unit">{action === 'dwithdraw' ? 'Diamond' : 'EFY'}</span>
+                  <button
+                    type="button"
+                    className="fs-9 gold-text"
+                    onClick={() => {
+                      const maxVal = String(action === 'dwithdraw' ? data.wallet.diamondBalance : data.wallet.balance);
+                      if (action === 'dwithdraw') handleDiamondAmountChange(maxVal);
+                      else setAmount(maxVal);
+                    }}
+                  >
+                    Max
+                  </button>
+                </div>
+              </div>
 
-          {belowMin && (
+              {action === 'dwithdraw' && (
+                <div className="amount-field" style={{ marginTop: 0 }}>
+                  <label htmlFor="wallet-money">
+                    <span>Amount in {moneyCurrency === 'usd' ? 'USD ($)' : 'PKR (Rs)'}</span>
+                    <span className="fs-9 muted">Enter money amount — Diamonds fill automatically (fee included)</span>
+                  </label>
+                  <div className="amount-input-wrap">
+                    <input
+                      id="wallet-money"
+                      inputMode="decimal"
+                      placeholder={moneyCurrency === 'usd' ? '2.00' : '25.00'}
+                      value={moneyAmount}
+                      onChange={(event) => handleMoneyAmountChange(event.target.value)}
+                      autoComplete="off"
+                    />
+                    <span className="unit">{moneyCurrency === 'usd' ? '$' : 'Rs'}</span>
+                  </div>
+                  <div className="send-recipient-tabs" style={{ marginTop: 8, marginBottom: 0 }}>
+                    {[['pkr', 'PKR (Rs)'], ['usd', 'USD ($)']].map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={moneyCurrency === key ? 'active' : ''}
+                        onClick={() => handleMoneyCurrency(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {action === 'convert' && convertAmount > 0 && (
+                <div className="quote-box">
+                  <div className="quote-row"><span>Golden EFY spent</span><strong>{formatEfy(convertAmount)} EFY</strong></div>
+                  <div className="quote-row"><span>Conversion fee · {convertFeePct}%</span><strong>{formatEfy(convertFee)} EFY</strong></div>
+                  <div className="quote-row"><span>Rate</span><strong>{formatEfy(convertRate)} gold EFY = 1 Diamond</strong></div>
+                  <div className="quote-row total"><span>You receive</span><strong>{formatEfy(convertDiamonds)} Diamond EFY</strong></div>
+                </div>
+              )}
+
+              {action === 'dwithdraw' && diamondWithdrawAmount > 0 && (
+                <div className="quote-box">
+                  <div className="quote-row"><span>Diamond amount</span><strong>{formatEfy(diamondWithdrawAmount)} Diamond EFY</strong></div>
+                  <div className="quote-row"><span>Withdrawal fee · {diamondWithdrawalFeePct}%</span><strong>{formatEfy(diamondWithdrawFee)} Diamond EFY</strong></div>
+                  <div className="quote-row"><span>Diamond price</span><strong>Rs {diamondPricePkr.toFixed(2)} · ${diamondPriceUsd.toFixed(2)} / Diamond</strong></div>
+                  <div className="quote-row total"><span>Payout amount</span><strong>{formatEfy(Math.max(0, diamondWithdrawPayout))} Diamond EFY</strong></div>
+                  <div className="quote-row">
+                    <span>Estimated money payout</span>
+                    <strong>Rs {(Math.max(0, diamondWithdrawPayout) * diamondPricePkr).toFixed(2)} · ${(Math.max(0, diamondWithdrawPayout) * diamondPriceUsd).toFixed(2)}</strong>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {(belowMin || diamondBelowMin) && (
             <div className="admin-banner">
               <Lock size={14} />
               <div>
                 <strong>Below the withdrawal minimum</strong>
-                <span>Withdrawals stay locked until you reach {formatEfy(withdrawalMin)} EFY.</span>
+                <span>
+                  {action === 'dwithdraw'
+                    ? `Diamond withdrawals stay locked until you reach ${formatEfy(diamondWithdrawalMin)} Diamond EFY.`
+                    : `Withdrawals stay locked until you reach ${formatEfy(withdrawalMin)} EFY.`}
+                </span>
               </div>
             </div>
           )}
 
-          {action === 'deposit' && (
+          {(action === 'deposit' || action === 'recharge') && (
             <>
               <div className="field">
                 <label className="field-label" htmlFor="wallet-sender">Sender account / mobile (optional)</label>
@@ -977,7 +1460,7 @@ export function WalletPage() {
                   value={senderAccount}
                   maxLength={80}
                   onChange={(event) => setSenderAccount(event.target.value)}
-                  placeholder="0300xxxxxxx ya apna account number"
+                  placeholder="0300xxxxxxx or your account number"
                   autoComplete="off"
                 />
               </div>
@@ -994,12 +1477,14 @@ export function WalletPage() {
                 />
               </div>
               <p className="fs-9 muted" style={{ lineHeight: 1.6, margin: 0 }}>
-                Pehle apni payment app se amount transfer karein, phir ye request submit karein. Admin verify karke EFY credit karega.
+                {action === 'recharge'
+                  ? 'First transfer the package price from your payment app, then submit this request. The admin verifies it and credits Diamond EFY to your wallet.'
+                  : 'First transfer the amount from your payment app, then submit this request. The admin will verify it and credit your EFY.'}
               </p>
             </>
           )}
 
-          {action === 'withdraw' && selectedService && (
+          {(action === 'withdraw' || action === 'dwithdraw') && selectedService && (
             <>
               <div className="field">
                 <label className="field-label" htmlFor="wallet-payout">Your {selectedService.name} account / IBAN</label>
@@ -1043,7 +1528,7 @@ export function WalletPage() {
           )}
 
           <p className="fs-9 muted" style={{ lineHeight: 1.65 }}>
-            Amounts use 8-decimal EFY precision. The server validates limits, balances, and platform controls again — the UI is never the source of truth.
+            Amounts use 8-decimal precision. Golden EFY and Diamond EFY are separate balances; the server validates limits, balances, conversion rates, fees and platform controls again — the UI is never the source of truth.
           </p>
         </form>
       </Modal>

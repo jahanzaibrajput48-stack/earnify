@@ -106,7 +106,7 @@ async function assertBoostEligible(client, userId, settings) {
     [userId],
   );
   if (activeRows[0]) {
-    throw new ApiError(409, 'BOOST_ACTIVE', 'Aap ka ek boost already chal raha hai. Uske khatam hone ka intezar karein.');
+    throw new ApiError(409, 'BOOST_ACTIVE', 'You already have a boost running. Wait for it to end.');
   }
   const cooldown = Math.max(0, Number(settings.boost_cooldown_minutes) || 0);
   if (cooldown > 0) {
@@ -120,7 +120,7 @@ async function assertBoostEligible(client, userId, settings) {
       throw new ApiError(
         409,
         'BOOST_COOLDOWN',
-        'Boosts ke darmiyan gap zaroori hai. Abhi agli boost kuch dair baad enable hogi.',
+        'A gap between boosts is required. The next boost will be available in a little while.',
         { nextEligibleAt: nextAt.toISOString() },
       );
     }
@@ -133,7 +133,7 @@ async function assertOwnPost(client, userId, postId) {
     [postId, userId],
   );
   if (!rows[0]) {
-    throw new ApiError(404, 'POST_NOT_FOUND', 'Sirf apni published content hi boost ki ja sakti hai.');
+    throw new ApiError(404, 'POST_NOT_FOUND', 'Only your own published content can be boosted.');
   }
 }
 
@@ -198,7 +198,7 @@ router.post(
       await assertOwnPost(client, req.user.id, body.postId);
       const option = parseCoinOptions(settings.boost_coin_options).find((item) => item.minutes === body.minutes);
       if (!option) {
-        throw new ApiError(400, 'INVALID_OPTION', 'Ye duration available nahi hai. Options refresh karein.');
+        throw new ApiError(400, 'INVALID_OPTION', 'This duration is not available. Refresh the options.');
       }
       const debit = await debitWallet(client, {
         userId: req.user.id,
@@ -232,13 +232,13 @@ router.post(
     const outcome = await withTx(async (client) => {
       const settings = await getPlatformSettings(client);
       if (settings.timer_ads_enabled === false) {
-        throw new ApiError(403, 'TIMER_ADS_OFF', 'Timer ads abhi off hain — Boost ad se boost filhaal band hai.');
+        throw new ApiError(403, 'TIMER_ADS_OFF', 'Timer ads are off right now — ad boosts are paused.');
       }
       await assertBoostEligible(client, req.user.id, settings);
       await assertOwnPost(client, req.user.id, body.postId);
       const { rows: adRows } = await client.query(
         `SELECT a.* FROM ads a
-         WHERE a.status = 'active' AND a.slot_boost = TRUE
+         WHERE a.status = 'active' AND a.slot_boost = TRUE AND a.network IS NULL
            AND a.spend + a.reward_efy <= a.budget_cap
            AND NOT EXISTS (
              SELECT 1 FROM boost_ad_sessions s
@@ -249,7 +249,7 @@ router.post(
         [req.user.id],
       );
       const ad = adRows[0];
-      if (!ad) throw new ApiError(404, 'NO_BOOST_ADS', 'Abhi koi ad available nahi hai. Thori dair baad try karein.');
+      if (!ad) throw new ApiError(404, 'NO_BOOST_ADS', 'No ad is available right now. Try again in a little while.');
       const sessionId = uuid();
       await client.query(
         `INSERT INTO boost_ad_sessions (id, user_id, post_id, ad_id, status) VALUES ($1,$2,$3,$4,'pending')`,
@@ -292,23 +292,23 @@ router.post(
         [body.sessionId, req.user.id],
       );
       const session = sessionRows[0];
-      if (!session) throw new ApiError(404, 'BOOST_SESSION_NOT_FOUND', 'Boost ad session nahi mili.');
+      if (!session) throw new ApiError(404, 'BOOST_SESSION_NOT_FOUND', 'Boost ad session not found.');
       if (session.status === 'completed') {
-        throw new ApiError(409, 'BOOST_ALREADY_CLAIMED', 'Ye boost ad already claim ho chuki hai.');
+        throw new ApiError(409, 'BOOST_ALREADY_CLAIMED', 'This boost ad has already been claimed.');
       }
       if (session.status !== 'pending' || Date.now() - new Date(session.created_at).getTime() > 20 * 60 * 1000) {
         await client.query("UPDATE boost_ad_sessions SET status = 'expired' WHERE id = $1", [session.id]);
-        throw new ApiError(409, 'BOOST_SESSION_EXPIRED', 'Session expire ho gayi. Dobara ad dekhein.');
+        throw new ApiError(409, 'BOOST_SESSION_EXPIRED', 'The session expired. Watch the ad again.');
       }
       const { rows: adRows } = await client.query('SELECT * FROM ads WHERE id = $1', [session.ad_id]);
       const ad = adRows[0];
       if (!ad || ad.status !== 'active') {
         await client.query("UPDATE boost_ad_sessions SET status = 'expired' WHERE id = $1", [session.id]);
-        throw new ApiError(409, 'AD_UNAVAILABLE', 'Ye ad ab chal nahi rahi.');
+        throw new ApiError(409, 'AD_UNAVAILABLE', 'This ad is no longer running.');
       }
       const timerRequired = Number(settings.ad_timer_seconds) || Number(ad.avg_timer_seconds) || 15;
       if (body.watchedSeconds < timerRequired - 1) {
-        throw new ApiError(400, 'TIMER_NOT_COMPLETE', `Ad ka full ${timerRequired}s timer mukammal karein.`);
+        throw new ApiError(400, 'TIMER_NOT_COMPLETE', `Complete the full ${timerRequired}s ad timer.`);
       }
       await assertBoostEligible(client, req.user.id, settings);
       await assertOwnPost(client, req.user.id, session.post_id);

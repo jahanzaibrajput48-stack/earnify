@@ -22,6 +22,7 @@ import { queuePush } from '../services/push.js';
 import {
   ApiError,
   dec,
+  emailKey,
   generateWalletAddress,
   h,
   isValidUsername,
@@ -82,12 +83,15 @@ const SETTING_FIELDS = {
   reelsAdsEnabled: { column: 'reels_ads_enabled', perm: 'settings:ads', kind: 'bool' },
   adGapEnabled: { column: 'ad_gap_enabled', perm: 'settings:ads', kind: 'bool' },
   circleAdEnabled: { column: 'circle_ad_enabled', perm: 'settings:ads', kind: 'bool' },
+  circleAdCooldownMinutes: { column: 'circle_ad_cooldown_minutes', perm: 'settings:ads', kind: 'circleMinutes' },
   timerAdsEnabled: { column: 'timer_ads_enabled', perm: 'settings:ads', kind: 'bool' },
   networkAdsEnabled: { column: 'network_ads_enabled', perm: 'settings:ads', kind: 'bool' },
   adsenseClient: { column: 'adsense_client', perm: 'settings:ads', kind: 'adsclient' },
   adsenseSlotFeed: { column: 'adsense_slot_feed', perm: 'settings:ads', kind: 'adslot' },
   adsenseSlotPost: { column: 'adsense_slot_post', perm: 'settings:ads', kind: 'adslot' },
   adsenseSlotExplore: { column: 'adsense_slot_explore', perm: 'settings:ads', kind: 'adslot' },
+  adsenseSlotProfile: { column: 'adsense_slot_profile', perm: 'settings:ads', kind: 'adslot' },
+  adsenseSlotMessages: { column: 'adsense_slot_messages', perm: 'settings:ads', kind: 'adslot' },
   adsProvider: { column: 'ads_provider', perm: 'settings:ads', kind: 'adprovider' },
   adsterraFeedKey: { column: 'adsterra_banner_feed_key', perm: 'settings:ads', kind: 'adkey' },
   adsterraFeedSize: { column: 'adsterra_banner_feed_size', perm: 'settings:ads', kind: 'adsize' },
@@ -95,13 +99,27 @@ const SETTING_FIELDS = {
   adsterraPostSize: { column: 'adsterra_banner_post_size', perm: 'settings:ads', kind: 'adsize' },
   adsterraExploreKey: { column: 'adsterra_banner_explore_key', perm: 'settings:ads', kind: 'adkey' },
   adsterraExploreSize: { column: 'adsterra_banner_explore_size', perm: 'settings:ads', kind: 'adsize' },
+  adsterraProfileKey: { column: 'adsterra_banner_profile_key', perm: 'settings:ads', kind: 'adkey' },
+  adsterraProfileSize: { column: 'adsterra_banner_profile_size', perm: 'settings:ads', kind: 'adsize' },
+  adsterraMessagesKey: { column: 'adsterra_banner_messages_key', perm: 'settings:ads', kind: 'adkey' },
+  adsterraMessagesSize: { column: 'adsterra_banner_messages_size', perm: 'settings:ads', kind: 'adsize' },
   adsterraFeedEnabled: { column: 'adsterra_banner_feed_enabled', perm: 'settings:ads', kind: 'bool' },
   adsterraPostEnabled: { column: 'adsterra_banner_post_enabled', perm: 'settings:ads', kind: 'bool' },
   adsterraExploreEnabled: { column: 'adsterra_banner_explore_enabled', perm: 'settings:ads', kind: 'bool' },
+  adsterraProfileEnabled: { column: 'adsterra_banner_profile_enabled', perm: 'settings:ads', kind: 'bool' },
+  adsterraMessagesEnabled: { column: 'adsterra_banner_messages_enabled', perm: 'settings:ads', kind: 'bool' },
   adsterraPushCode: { column: 'adsterra_inpage_push_url', perm: 'settings:ads', kind: 'adpush' },
+  admobRewardedEnabled: { column: 'admob_rewarded_enabled', perm: 'settings:ads', kind: 'bool' },
+  admobRewardedUnitId: { column: 'admob_rewarded_unit_id', perm: 'settings:ads', kind: 'unitid' },
+  admobTestMode: { column: 'admob_test_mode', perm: 'settings:ads', kind: 'bool' },
+  fakeGateEnabled: { column: 'fake_gate_enabled', perm: 'settings:phase', kind: 'bool' },
+  adGraceSeconds: { column: 'ad_grace_seconds', perm: 'settings:ads', kind: 'grace' },
+  admobMinWatchSeconds: { column: 'admob_min_watch_seconds', perm: 'settings:ads', kind: 'watchSeconds' },
   withdrawalEnabled: { column: 'withdrawal_enabled', perm: 'settings:withdrawal', kind: 'bool' },
   walletAccessMode: { column: 'wallet_access_mode', perm: 'settings:withdrawal', kind: 'mode' },
   liveAccessMode: { column: 'live_access_mode', perm: 'member:manage', kind: 'mode' },
+  liveCameraEnabled: { column: 'live_camera_enabled', perm: 'settings:phase', kind: 'bool' },
+  liveMicEnabled: { column: 'live_mic_enabled', perm: 'settings:phase', kind: 'bool' },
   creatorVerificationMode: { column: 'creator_verification_mode', perm: 'member:manage', kind: 'mode' },
   uploadAccessMode: { column: 'upload_access_mode', perm: 'settings:phase', kind: 'mode' },
   adultBlockerEnabled: { column: 'adult_blocker_enabled', perm: 'settings:adult', kind: 'bool' },
@@ -110,6 +128,7 @@ const SETTING_FIELDS = {
   platformFeePercent: { column: 'platform_fee_percent', perm: 'settings:fees', kind: 'fee' },
   referralCommissionPercent: { column: 'referral_commission_percent', perm: 'settings:fees', kind: 'commission' },
   efyUsdRate: { column: 'efy_usd_rate', perm: 'settings:price', kind: 'rate' },
+  usdPkrRate: { column: 'usd_pkr_rate', perm: 'settings:price', kind: 'fxrate' },
   adInterval: { column: 'ad_interval', perm: 'settings:ads', kind: 'interval' },
   adTimerSeconds: { column: 'ad_timer_seconds', perm: 'settings:ads', kind: 'timer' },
   dailyPhase2Quota: { column: 'daily_phase2_quota', perm: 'settings:ads', kind: 'quota' },
@@ -135,6 +154,19 @@ const SETTING_FIELDS = {
   dailyTipLimitEfy: { column: 'daily_tip_limit_efy', perm: 'settings:phase', kind: 'tipLimit' },
   comingSoonEnabled: { column: 'coming_soon_enabled', perm: 'settings:phase', kind: 'bool' },
   depositEnabled: { column: 'deposit_enabled', perm: 'settings:withdrawal', kind: 'bool' },
+  diamondEnabled: { column: 'diamond_enabled', perm: 'settings:withdrawal', kind: 'bool' },
+  diamondGiftingEnabled: { column: 'diamond_gifting_enabled', perm: 'settings:fees', kind: 'bool' },
+  diamondConvertEnabled: { column: 'diamond_convert_enabled', perm: 'settings:fees', kind: 'bool' },
+  diamondConvertRate: { column: 'diamond_convert_rate', perm: 'settings:fees', kind: 'diamondRate' },
+  diamondConvertFeePercent: { column: 'diamond_convert_fee_percent', perm: 'settings:fees', kind: 'diamondFee' },
+  diamondConvertMinEfy: { column: 'diamond_convert_min_efy', perm: 'settings:fees', kind: 'diamondMoney' },
+  diamondConvertMaxEfy: { column: 'diamond_convert_max_efy', perm: 'settings:fees', kind: 'diamondMoney' },
+  diamondDepositEnabled: { column: 'diamond_deposit_enabled', perm: 'settings:withdrawal', kind: 'bool' },
+  diamondWithdrawalEnabled: { column: 'diamond_withdrawal_enabled', perm: 'settings:withdrawal', kind: 'bool' },
+  diamondWithdrawalMin: { column: 'diamond_withdrawal_min', perm: 'settings:withdrawal', kind: 'diamondMoney' },
+  diamondWithdrawalFeePercent: { column: 'diamond_withdrawal_fee_percent', perm: 'settings:withdrawal', kind: 'diamondFee' },
+  diamondPricePkr: { column: 'diamond_price_pkr', perm: 'settings:fees', kind: 'diamondPricePkr' },
+  diamondPriceUsd: { column: 'diamond_price_usd', perm: 'settings:fees', kind: 'diamondPriceUsd' },
   streakTaskLikeEnabled: { column: 'streak_task_like', perm: 'settings:phase', kind: 'bool' },
   streakTaskCommentEnabled: { column: 'streak_task_comment', perm: 'settings:phase', kind: 'bool' },
   streakTaskFollowEnabled: { column: 'streak_task_follow', perm: 'settings:phase', kind: 'bool' },
@@ -148,6 +180,8 @@ const SETTING_FIELDS = {
   dailyBonusLadder: { column: 'daily_bonus_ladder', perm: 'settings:phase', kind: 'ladder' },
   creatorEarningsEnabled: { column: 'creator_earnings_enabled', perm: 'settings:fees', kind: 'bool' },
   creatorCpmEfy: { column: 'creator_cpm_efy', perm: 'settings:fees', kind: 'money0' },
+  agencyEnabled: { column: 'agency_enabled', perm: 'settings:fees', kind: 'bool' },
+  agencyMaxCommissionPercent: { column: 'agency_max_commission_percent', perm: 'settings:fees', kind: 'agencyRate' },
 };
 
 // Content boost system — durations, prices and spacing (admin editable).
@@ -198,6 +232,7 @@ const ALGO_FIELDS = {
   algoSeenPenalty: { column: 'algo_seen_penalty', label: 'Seen penalty', min: 0, max: 1, default: 0.3 },
   algoRandomMin: { column: 'algo_random_min', label: 'Exploration min factor', min: 0, max: 2, default: 0.85 },
   algoRandomMax: { column: 'algo_random_max', label: 'Exploration max factor', min: 0, max: 2, default: 1.15 },
+  algoVipBoost: { column: 'algo_vip_boost', label: 'VIP creator boost', min: 1, max: 100, default: 4 },
 };
 for (const [key, field] of Object.entries(ALGO_FIELDS)) {
   SETTING_FIELDS[key] = {
@@ -218,6 +253,8 @@ function adminSettings(row) {
     adsenseSlotFeed: row.adsense_slot_feed || '',
     adsenseSlotPost: row.adsense_slot_post || '',
     adsenseSlotExplore: row.adsense_slot_explore || '',
+    adsenseSlotProfile: row.adsense_slot_profile || '',
+    adsenseSlotMessages: row.adsense_slot_messages || '',
     adsProvider: row.ads_provider === 'adsterra' ? 'adsterra' : 'adsense',
     adsterraFeedKey: row.adsterra_banner_feed_key || '',
     adsterraFeedSize: row.adsterra_banner_feed_size || '300x250',
@@ -225,11 +262,38 @@ function adminSettings(row) {
     adsterraPostSize: row.adsterra_banner_post_size || '300x250',
     adsterraExploreKey: row.adsterra_banner_explore_key || '',
     adsterraExploreSize: row.adsterra_banner_explore_size || '300x250',
+    adsterraProfileKey: row.adsterra_banner_profile_key || '',
+    adsterraProfileSize: row.adsterra_banner_profile_size || '300x250',
+    adsterraMessagesKey: row.adsterra_banner_messages_key || '',
+    adsterraMessagesSize: row.adsterra_banner_messages_size || '300x250',
     adsterraFeedEnabled: row.adsterra_banner_feed_enabled !== false,
     adsterraPostEnabled: row.adsterra_banner_post_enabled !== false,
     adsterraExploreEnabled: row.adsterra_banner_explore_enabled !== false,
+    adsterraProfileEnabled: row.adsterra_banner_profile_enabled !== false,
+    adsterraMessagesEnabled: row.adsterra_banner_messages_enabled !== false,
     adsterraPushCode: row.adsterra_inpage_push_url || '',
+    admobRewardedEnabled: row.admob_rewarded_enabled !== false,
+    admobRewardedUnitId: row.admob_rewarded_unit_id || '',
+    admobTestMode: row.admob_test_mode !== false,
+    fakeGateEnabled: row.fake_gate_enabled !== false,
+    adGraceSeconds: Number(row.ad_grace_seconds ?? 2),
+    admobMinWatchSeconds: Number(row.admob_min_watch_seconds ?? 5),
+    diamondEnabled: row.diamond_enabled !== false,
+    diamondGiftingEnabled: row.diamond_gifting_enabled !== false,
+    diamondConvertEnabled: row.diamond_convert_enabled !== false,
+    diamondConvertRate: Number(row.diamond_convert_rate ?? 100),
+    diamondConvertFeePercent: Number(row.diamond_convert_fee_percent ?? 2),
+    diamondConvertMinEfy: Number(row.diamond_convert_min_efy ?? 100),
+    diamondConvertMaxEfy: Number(row.diamond_convert_max_efy ?? 100000),
+    diamondDepositEnabled: row.diamond_deposit_enabled !== false,
+    diamondWithdrawalEnabled: row.diamond_withdrawal_enabled !== false,
+    diamondWithdrawalMin: Number(row.diamond_withdrawal_min ?? 10),
+    diamondWithdrawalFeePercent: Number(row.diamond_withdrawal_fee_percent ?? 2),
+    diamondPricePkr: Number(row.diamond_price_pkr ?? 2.5),
+    diamondPriceUsd: Number(row.diamond_price_usd ?? 0.02),
     withdrawalEnabled: Boolean(row.withdrawal_enabled),
+    liveCameraEnabled: Boolean(row.live_camera_enabled ?? true),
+    liveMicEnabled: Boolean(row.live_mic_enabled ?? true),
     suspensionMaxDays: Number(row.suspension_max_days ?? 7),
     adTimerSeconds: Number(row.ad_timer_seconds ?? 15),
     boostEnabled: Boolean(row.boost_enabled ?? true),
@@ -282,6 +346,7 @@ function adminAd(row) {
     clicks: Number(row.clicks),
     ctr: Number(row.ctr || 0),
     status: row.status,
+    network: row.network || null,
     createdBy: row.created_by_username || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -428,9 +493,15 @@ router.patch(
       } else if (field.kind === 'commission') {
         value = parseMoneyText(body[key], { min: '0', max: '100', label: 'Referral commission' });
         value = value.toFixed(3);
+      } else if (field.kind === 'agencyRate') {
+        value = parseMoneyText(body[key], { min: '0', max: '50', label: 'Agency max commission' });
+        value = value.toFixed(2);
       } else if (field.kind === 'rate') {
         value = parseMoneyText(body[key], { min: '0.00000001', max: '10000', label: 'EFY price' });
         value = value.toFixed(8);
+      } else if (field.kind === 'fxrate') {
+        value = parseMoneyText(body[key], { min: '1', max: '10000', label: 'USD to PKR rate' });
+        value = value.toFixed(4);
       } else if (field.kind === 'interval') {
         const n = Number(body[key]);
         if (!Number.isInteger(n) || n < 1 || n > 50) {
@@ -441,6 +512,24 @@ router.patch(
         const n = Number(body[key]);
         if (!Number.isInteger(n) || n < 5 || n > 180) {
           throw new ApiError(400, 'INVALID_SETTING', 'Ad timer must be 5–180 seconds.');
+        }
+        value = n;
+      } else if (field.kind === 'grace') {
+        const n = Number(body[key]);
+        if (!Number.isInteger(n) || n < 0 || n > 30) {
+          throw new ApiError(400, 'INVALID_SETTING', 'Ad grace window must be 0–30 seconds.');
+        }
+        value = n;
+      } else if (field.kind === 'watchSeconds') {
+        const n = Number(body[key]);
+        if (!Number.isInteger(n) || n < 0 || n > 180) {
+          throw new ApiError(400, 'INVALID_SETTING', 'AdMob minimum watch must be 0–180 seconds.');
+        }
+        value = n;
+      } else if (field.kind === 'circleMinutes') {
+        const n = Number(body[key]);
+        if (!Number.isInteger(n) || n < 1 || n > 1440) {
+          throw new ApiError(400, 'INVALID_SETTING', 'Circle ad timer must be a whole number of minutes (1–1440).');
         }
         value = n;
       } else if (field.kind === 'quota') {
@@ -492,6 +581,27 @@ router.patch(
         if (value === null) {
           throw new ApiError(400, 'INVALID_SETTING', 'Adsterra Social Bar / In-page push ka <script src="…"> tag ya URL paste karein.');
         }
+      } else if (field.kind === 'unitid') {
+        const raw = String(body[key] ?? '').trim();
+        if (raw && !/^ca-app-pub-\d{10,20}\/\d{5,25}$/.test(raw)) {
+          throw new ApiError(400, 'INVALID_SETTING', 'AdMob rewarded unit ID ca-app-pub-1234567890123456/1234567890 format me hona chahiye.');
+        }
+        value = raw;
+      } else if (field.kind === 'diamondRate') {
+        value = parseMoneyText(body[key], { min: '0.00000001', max: '100000', label: 'Golden EFY per 1 Diamond' });
+        value = value.toFixed(8);
+      } else if (field.kind === 'diamondFee') {
+        value = parseMoneyText(body[key], { min: '0', max: '100', label: 'Diamond fee' });
+        value = value.toFixed(2);
+      } else if (field.kind === 'diamondMoney') {
+        value = parseMoneyText(body[key], { min: '0.00000001', max: '1000000', label: 'Diamond amount' });
+        value = value.toFixed(8);
+      } else if (field.kind === 'diamondPricePkr') {
+        value = parseMoneyText(body[key], { min: '0.01', max: '100000', label: 'Diamond price (PKR per 1 Diamond)' });
+        value = value.toFixed(8);
+      } else if (field.kind === 'diamondPriceUsd') {
+        value = parseMoneyText(body[key], { min: '0.0001', max: '10000', label: 'Diamond price (USD per 1 Diamond)' });
+        value = value.toFixed(8);
       } else if (field.kind === 'money') {
         value = parseMoneyText(body[key], { min: '0.01', max: '1000000', label: 'EFY amount' });
         value = value.toFixed(8);
@@ -593,6 +703,99 @@ router.patch(
       return updated[0];
     });
     res.json({ settings: adminSettings(result) });
+  }),
+);
+
+router.get(
+  '/agencies',
+  requirePermission('member:manage'),
+  h(async (_req, res) => {
+    const [items, totals] = await Promise.all([
+      query(
+        `SELECT a.*, u.username AS owner_username, u.display_name AS owner_display_name,
+                u.avatar_url AS owner_avatar_url, u.avatar_color AS owner_avatar_color,
+                (SELECT COUNT(*)::int FROM agency_members m WHERE m.agency_id = a.id AND m.status = 'active') AS members,
+                (SELECT COUNT(*)::int FROM agency_members m WHERE m.agency_id = a.id AND m.status = 'pending') AS pending,
+                (SELECT COALESCE(SUM(c.amount), 0) FROM agency_commissions c WHERE c.agency_id = a.id) AS commission_total,
+                (SELECT COALESCE(SUM(c.host_efy), 0) FROM agency_commissions c WHERE c.agency_id = a.id) AS host_gross
+         FROM agencies a JOIN users u ON u.id = a.owner_id
+         ORDER BY commission_total DESC, a.created_at DESC
+         LIMIT 200`,
+      ),
+      query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM agencies) AS agencies,
+           (SELECT COUNT(*)::int FROM agencies WHERE status = 'active') AS active,
+           (SELECT COUNT(*)::int FROM agency_members WHERE status = 'active') AS hosts,
+           (SELECT COUNT(*)::int FROM agency_members WHERE status = 'pending') AS pending,
+           (SELECT COALESCE(SUM(amount), 0) FROM agency_commissions) AS commission_total`,
+      ),
+    ]);
+    const t = totals.rows[0] || {};
+    res.json({
+      totals: {
+        agencies: Number(t.agencies || 0),
+        active: Number(t.active || 0),
+        hosts: Number(t.hosts || 0),
+        pending: Number(t.pending || 0),
+        commissionTotal: String(t.commission_total || 0),
+      },
+      items: items.rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        description: row.description || '',
+        owner: {
+          id: row.owner_id,
+          username: row.owner_username,
+          displayName: row.owner_display_name,
+          avatarUrl: row.owner_avatar_url,
+          avatarColor: row.owner_avatar_color,
+        },
+        commissionRate: Number(row.commission_rate || 0),
+        joinPolicy: row.join_policy,
+        status: row.status,
+        members: Number(row.members || 0),
+        pending: Number(row.pending || 0),
+        commissionTotal: String(row.commission_total || 0),
+        hostGross: String(row.host_gross || 0),
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      })),
+    });
+  }),
+);
+
+router.patch(
+  '/agencies/:id',
+  requirePermission('member:manage'),
+  h(async (req, res) => {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id)) {
+      throw new ApiError(404, 'AGENCY_NOT_FOUND', 'Agency not found.');
+    }
+    const { action } = z.object({ action: z.enum(['suspend', 'activate', 'remove']) }).parse(req.body || {});
+    const result = await withTx(async (client) => {
+      const { rows } = await client.query('SELECT * FROM agencies WHERE id = $1 FOR UPDATE', [req.params.id]);
+      const agency = rows[0];
+      if (!agency) throw new ApiError(404, 'AGENCY_NOT_FOUND', 'Agency not found.');
+      if (action === 'remove') {
+        await client.query('DELETE FROM agencies WHERE id = $1', [agency.id]);
+        await audit(
+          client,
+          req,
+          'agency.remove',
+          'agency',
+          agency.id,
+          { name: agency.name, ownerId: agency.owner_id, status: agency.status },
+          null,
+        );
+        return { removed: true };
+      }
+      const status = action === 'activate' ? 'active' : 'suspended';
+      await client.query('UPDATE agencies SET status = $2, updated_at = now() WHERE id = $1', [agency.id, status]);
+      await audit(client, req, `agency.${action}`, 'agency', agency.id, { status: agency.status }, { status });
+      return { status };
+    });
+    res.json({ ok: true, ...result });
   }),
 );
 
@@ -1215,9 +1418,11 @@ router.patch(
 );
 
 function mapPayment(row) {
+  const currency = row.type.startsWith('diamond_') || row.currency === 'diamond' ? 'diamond' : 'efy';
   return {
     id: row.id,
     type: row.type,
+    currency,
     amount: row.amount,
     status: row.status,
     note: row.note,
@@ -1230,24 +1435,30 @@ function mapPayment(row) {
       avatarUrl: row.avatar_url,
       avatarColor: row.avatar_color,
       balance: row.balance,
+      diamondBalance: row.balance_diamond,
     },
   };
 }
+
+const PAYMENT_TYPES = ['deposit', 'withdrawal', 'diamond_deposit', 'diamond_withdrawal'];
 
 router.get(
   '/payments',
   requirePermission('settings:withdrawal'),
   h(async (req, res) => {
     const status = ['pending', 'completed', 'rejected'].includes(req.query.status) ? req.query.status : 'pending';
-    const type = ['deposit', 'withdrawal'].includes(req.query.type) ? req.query.type : null;
+    const type = ['deposit', 'withdrawal', 'diamond'].includes(req.query.type) ? req.query.type : null;
     const params = [status];
-    let where = "t.type IN ('deposit','withdrawal') AND t.status = $1";
-    if (type) {
-      params.push(type);
-      where += ` AND t.type = $${params.length}`;
+    let where = "t.type IN ('deposit','withdrawal','diamond_deposit','diamond_withdrawal') AND t.status = $1";
+    if (type === 'deposit') {
+      where += " AND t.type IN ('deposit','diamond_deposit')";
+    } else if (type === 'withdrawal') {
+      where += " AND t.type IN ('withdrawal','diamond_withdrawal')";
+    } else if (type === 'diamond') {
+      where += " AND t.type IN ('diamond_deposit','diamond_withdrawal')";
     }
     const { rows } = await query(
-      `SELECT t.*, u.username, u.display_name, u.avatar_url, u.avatar_color, w.balance
+      `SELECT t.*, u.username, u.display_name, u.avatar_url, u.avatar_color, w.balance, w.balance_diamond
        FROM transactions t
        JOIN users u ON u.id = t.user_id
        LEFT JOIN wallets w ON w.user_id = t.user_id
@@ -1261,8 +1472,12 @@ router.get(
          COALESCE(SUM(amount) FILTER (WHERE type = 'deposit' AND status = 'pending'), 0) AS dep_total,
          COUNT(*) FILTER (WHERE type = 'withdrawal' AND status = 'pending')::int AS wd_count,
          COALESCE(SUM(amount) FILTER (WHERE type = 'withdrawal' AND status = 'pending'), 0) AS wd_total,
+         COUNT(*) FILTER (WHERE type = 'diamond_deposit' AND status = 'pending')::int AS ddep_count,
+         COALESCE(SUM(amount) FILTER (WHERE type = 'diamond_deposit' AND status = 'pending'), 0) AS ddep_total,
+         COUNT(*) FILTER (WHERE type = 'diamond_withdrawal' AND status = 'pending')::int AS dwd_count,
+         COALESCE(SUM(amount) FILTER (WHERE type = 'diamond_withdrawal' AND status = 'pending'), 0) AS dwd_total,
          COUNT(*) FILTER (WHERE status = 'completed' AND created_at >= CURRENT_DATE)::int AS approved_today
-       FROM transactions WHERE type IN ('deposit','withdrawal')`,
+       FROM transactions WHERE type IN ('deposit','withdrawal','diamond_deposit','diamond_withdrawal')`,
     );
     res.json({
       items: rows.map(mapPayment),
@@ -1270,6 +1485,8 @@ router.get(
       summary: {
         pendingDeposits: { count: Number(sums[0].dep_count), total: sums[0].dep_total },
         pendingWithdrawals: { count: Number(sums[0].wd_count), total: sums[0].wd_total },
+        pendingDiamondDeposits: { count: Number(sums[0].ddep_count), total: sums[0].ddep_total },
+        pendingDiamondWithdrawals: { count: Number(sums[0].dwd_count), total: sums[0].dwd_total },
         approvedToday: Number(sums[0].approved_today),
       },
     });
@@ -1292,31 +1509,35 @@ router.patch(
         [req.params.id],
       );
       const payment = rows[0];
-      if (!payment || !['deposit', 'withdrawal'].includes(payment.type)) {
+      if (!payment || !PAYMENT_TYPES.includes(payment.type)) {
         throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment request not found.');
       }
       if (payment.status !== 'pending') {
         throw new ApiError(409, 'ALREADY_REVIEWED', 'This payment was already reviewed.');
       }
+      const isDiamond = payment.type === 'diamond_deposit' || payment.type === 'diamond_withdrawal' || payment.currency === 'diamond';
+      const isDeposit = payment.type === 'deposit' || payment.type === 'diamond_deposit';
       let status = 'completed';
       if (body.action === 'approve') {
-        if (payment.type === 'deposit') {
+        if (isDeposit) {
+          const column = isDiamond ? 'balance_diamond' : 'balance';
           const { rows: wallets } = await client.query(
-            'UPDATE wallets SET balance = balance + $2 WHERE user_id = $1 RETURNING balance',
+            `UPDATE wallets SET ${column} = ${column} + $2 WHERE user_id = $1 RETURNING ${column}`,
             [payment.user_id, payment.amount],
           );
           if (!wallets[0]) throw new ApiError(400, 'WALLET_MISSING', 'This member has no wallet to credit.');
         }
       } else {
         status = 'rejected';
-        if (payment.type === 'withdrawal') {
+        if (!isDeposit) {
           await creditWallet(client, {
             userId: payment.user_id,
             amount: payment.amount,
-            type: 'withdrawal_refund',
-            referenceType: 'withdrawal',
+            type: isDiamond ? 'diamond_withdrawal_refund' : 'withdrawal_refund',
+            currency: isDiamond ? 'diamond' : 'efy',
+            referenceType: isDiamond ? 'diamond_withdrawal' : 'withdrawal',
             referenceId: payment.id,
-            note: `Refund for rejected withdrawal #${payment.id.slice(0, 8)}`,
+            note: `Refund for rejected ${isDiamond ? 'Diamond ' : ''}withdrawal #${payment.id.slice(0, 8)}`,
             meta: { refundOf: payment.id, reviewNote: body.note },
           });
         }
@@ -1331,23 +1552,25 @@ router.patch(
         { status, note: body.note });
       return updated[0];
     });
-    const amountText = `${money(dec(outcome.amount))} EFY`;
+    const isDiamondOut = outcome.type === 'diamond_deposit' || outcome.type === 'diamond_withdrawal';
+    const amountText = `${money(dec(outcome.amount))} ${isDiamondOut ? 'Diamond EFY' : 'EFY'}`;
+    const isDepositOut = outcome.type === 'deposit' || outcome.type === 'diamond_deposit';
     let pushTitle;
     let pushBody;
-    if (outcome.type === 'deposit') {
+    if (isDepositOut) {
       if (outcome.status === 'completed') {
-        pushTitle = 'Deposit approved';
-        pushBody = `${amountText} aapke wallet me add ho gaye.`;
+        pushTitle = isDiamondOut ? 'Diamond recharge approved' : 'Deposit approved';
+        pushBody = `${amountText} was added to your wallet.`;
       } else {
-        pushTitle = 'Deposit reject';
-        pushBody = `${amountText} ka deposit approve nahi hua.`;
+        pushTitle = isDiamondOut ? 'Diamond recharge rejected' : 'Deposit reject';
+        pushBody = `${amountText} recharge was not approved.`;
       }
     } else if (outcome.status === 'completed') {
-      pushTitle = 'Withdrawal approved';
-      pushBody = `${amountText} aapko bhej diye gaye.`;
+      pushTitle = isDiamondOut ? 'Diamond withdrawal approved' : 'Withdrawal approved';
+      pushBody = `${amountText} has been sent to you.`;
     } else {
-      pushTitle = 'Withdrawal rejected';
-      pushBody = `${amountText} aapke wallet me refund kar diye gaye.`;
+      pushTitle = isDiamondOut ? 'Diamond withdrawal rejected' : 'Withdrawal rejected';
+      pushBody = `${amountText} was refunded to your wallet.`;
     }
     queuePush(outcome.user_id, { type: 'wallet', title: pushTitle, body: pushBody, url: '/wallet' });
     res.json({ payment: { id: outcome.id, type: outcome.type, status: outcome.status } });
@@ -1568,7 +1791,7 @@ router.get(
     params.push(Math.min(100, Math.max(1, Number(req.query.limit) || 60)));
     const { rows } = await query(
       `SELECT u.id, u.user_code, u.username, u.display_name, u.email, u.mobile, u.role, u.account_type,
-              u.status, u.monetization_verified, u.daily_ad_limit, u.created_at,
+              u.status, u.monetization_verified, u.is_vip, u.daily_ad_limit, u.created_at,
               u.warnings_count, u.suspension_count, u.suspended_until, u.suspend_reason,
               u.last_warning, u.last_warning_at,
               u.level_id, l.name AS level_name,
@@ -1594,6 +1817,7 @@ router.get(
         accountType: row.account_type,
         status: row.status,
         monetizationVerified: row.monetization_verified,
+        isVip: Boolean(row.is_vip),
         levelId: row.level_id === null || row.level_id === undefined ? null : Number(row.level_id),
         levelName: row.level_name || null,
         dailyAdLimit: row.daily_ad_limit === null || row.daily_ad_limit === undefined
@@ -1623,8 +1847,8 @@ router.get(
   requirePermission('member:manage'),
   h(async (req, res) => {
     const { rows } = await query(
-      `SELECT u.id, u.user_code, u.username, u.display_name, u.email, u.mobile, u.role, u.account_type,
-              u.status, u.monetization_verified, u.daily_ad_limit, u.created_at,
+      `SELECT u.id, u.user_code, u.username, u.display_name, u.email, u.signup_ip, u.mobile, u.role, u.account_type,
+              u.status, u.monetization_verified, u.is_vip, u.daily_ad_limit, u.created_at,
               u.avatar_url, u.avatar_color, u.bio, u.website, u.xp, u.streak_days,
               u.wallet_unlock_override, u.dual_otp_verified, u.email_verified_at, u.mobile_verified_at,
               u.warnings_count, u.suspension_count, u.suspended_until, u.suspend_reason,
@@ -1702,12 +1926,14 @@ router.get(
         username: row.username,
         displayName: row.display_name,
         email: row.email,
+        signupIp: row.signup_ip || null,
         mobile: row.mobile,
         role: row.role,
         roleLabel: ROLE_LABELS[row.role] || 'Member',
         accountType: row.account_type,
         status: row.status,
         monetizationVerified: row.monetization_verified,
+        isVip: Boolean(row.is_vip),
         walletUnlockOverride: row.wallet_unlock_override,
         dailyAdLimit: row.daily_ad_limit === null || row.daily_ad_limit === undefined
           ? null
@@ -1797,14 +2023,17 @@ router.post(
       throw new ApiError(400, 'INVALID_USERNAME', 'Use 3–24 lowercase letters, numbers or underscores.');
     }
     const email = body.email.toLowerCase();
+    const emailKeyValue = emailKey(email);
     const mobile = body.mobile.replace(/[\s-]/g, '');
     const { rows: existing } = await query(
       `SELECT username, email, mobile FROM users
-       WHERE username = $1 OR LOWER(email) = $2 OR mobile = $3 LIMIT 1`,
-      [username, email, mobile],
+       WHERE username = $1 OR LOWER(email) = $2 OR mobile = $3 OR email_key = $4 LIMIT 1`,
+      [username, email, mobile, emailKeyValue],
     );
     if (existing[0]) {
-      const field = existing[0].username === username ? 'username' : existing[0].email === email ? 'email' : 'mobile';
+      const field = existing[0].username === username
+        ? 'username'
+        : existing[0].email === email || emailKey(existing[0].email) === emailKeyValue ? 'email' : 'mobile';
       throw new ApiError(409, 'ACCOUNT_EXISTS', `This ${field} is already registered.`);
     }
     const passwordHash = await bcrypt.hash(body.password, 10);
@@ -1818,10 +2047,10 @@ router.post(
     await withTx(async (client) => {
       await client.query(
         `INSERT INTO users
-          (id, username, email, mobile, password_hash, display_name, avatar_color, account_type, role,
+          (id, username, email, email_key, mobile, password_hash, display_name, avatar_color, account_type, role,
            level_id, xp, status, dual_otp_verified, mobile_verified_at, email_verified_at, user_code)
-         VALUES ($1,$2,$3,$4,$5,$6,'#F43F5E',$7,$8,$9,0,'active',TRUE, now(), now(),$10)`,
-        [id, username, email, mobile, passwordHash, body.displayName, body.accountType || 'creator', role, levelRows[0]?.id || 1, userCode],
+         VALUES ($1,$2,$3,$11,$4,$5,$6,'#F43F5E',$7,$8,$9,0,'active',TRUE, now(), now(),$10)`,
+        [id, username, email, mobile, passwordHash, body.displayName, body.accountType || 'creator', role, levelRows[0]?.id || 1, userCode, emailKeyValue],
       );
       await client.query('INSERT INTO user_settings (user_id) VALUES ($1)', [id]);
       await client.query(
@@ -1869,6 +2098,7 @@ router.patch(
           .union([z.literal(null), z.coerce.number().int().min(-1).max(500)])
           .optional(),
         monetizationVerified: z.boolean().optional(),
+        vip: z.boolean().optional(),
         walletUnlockOverride: z.boolean().optional(),
         marketingOptOut: z.boolean().optional(),
       })
@@ -1892,14 +2122,17 @@ router.patch(
         throw new ApiError(400, 'INVALID_USERNAME', 'Use 3–24 lowercase letters, numbers or underscores.');
       }
       const nextEmail = body.email ? body.email.toLowerCase() : target.email;
+      const nextEmailKey = emailKey(nextEmail);
       const nextMobile = body.mobile ? body.mobile.replace(/[\s-]/g, '') : target.mobile;
       const { rows: clash } = await client.query(
         `SELECT username, email, mobile FROM users
-         WHERE id <> $1 AND (username = $2 OR LOWER(email) = $3 OR mobile = $4) LIMIT 1`,
-        [target.id, nextUsername, nextEmail, nextMobile],
+         WHERE id <> $1 AND (username = $2 OR LOWER(email) = $3 OR mobile = $4 OR email_key = $5) LIMIT 1`,
+        [target.id, nextUsername, nextEmail, nextMobile, nextEmailKey],
       );
       if (clash[0]) {
-        const field = clash[0].username === nextUsername ? 'username' : clash[0].email === nextEmail ? 'email' : 'mobile';
+        const field = clash[0].username === nextUsername
+          ? 'username'
+          : clash[0].email === nextEmail || emailKey(clash[0].email) === nextEmailKey ? 'email' : 'mobile';
         throw new ApiError(409, 'ACCOUNT_EXISTS', `This ${field} is already registered.`);
       }
       const assignment = [];
@@ -1910,7 +2143,10 @@ router.patch(
       };
       if (body.displayName !== undefined) set('display_name', body.displayName);
       if (body.username !== undefined) set('username', nextUsername);
-      if (body.email !== undefined) set('email', nextEmail);
+      if (body.email !== undefined) {
+        set('email', nextEmail);
+        set('email_key', nextEmailKey);
+      }
       if (body.mobile !== undefined) set('mobile', nextMobile);
       if (body.role !== undefined) set('role', body.role);
       if (body.status !== undefined) set('status', body.status);
@@ -1926,6 +2162,7 @@ router.patch(
           assignment.push("account_type = CASE WHEN account_type = 'user' THEN 'creator' ELSE account_type END");
         }
       }
+      if (body.vip !== undefined) set('is_vip', body.vip);
       if (body.walletUnlockOverride !== undefined) set('wallet_unlock_override', body.walletUnlockOverride);
       if (body.marketingOptOut !== undefined) {
         if (body.marketingOptOut) {
@@ -1954,6 +2191,7 @@ router.patch(
         status: body.status ?? target.status,
         daily_ad_limit: body.dailyAdLimit !== undefined ? body.dailyAdLimit : target.daily_ad_limit,
         monetization_verified: body.monetizationVerified !== undefined ? body.monetizationVerified : target.monetization_verified,
+        is_vip: body.vip !== undefined ? body.vip : target.is_vip,
         wallet_unlock_override: body.walletUnlockOverride !== undefined ? body.walletUnlockOverride : target.wallet_unlock_override,
       };
       if (assignment.length) {
@@ -1961,7 +2199,7 @@ router.patch(
         const { rows: updated } = await client.query(
           `UPDATE users SET ${assignment.join(', ')} WHERE id = $${params.length}
            RETURNING id, username, display_name, email, mobile, role, status, daily_ad_limit,
-                     monetization_verified, wallet_unlock_override, created_at,
+                     monetization_verified, is_vip, wallet_unlock_override, created_at,
                      warnings_count, suspension_count, suspended_until, suspend_reason, last_warning, last_warning_at`,
           params,
         );
@@ -1977,12 +2215,14 @@ router.patch(
           displayName: target.display_name, username: target.username, email: target.email,
           role: target.role, status: target.status, dailyAdLimit: target.daily_ad_limit,
           monetizationVerified: target.monetization_verified,
+          vip: Boolean(target.is_vip),
           walletUnlockOverride: target.wallet_unlock_override,
         },
         {
           displayName: row.display_name, username: row.username, email: row.email,
           role: row.role, status: row.status, dailyAdLimit: row.daily_ad_limit,
           monetizationVerified: row.monetization_verified,
+          vip: Boolean(row.is_vip),
           walletUnlockOverride: row.wallet_unlock_override,
           marketingOptOut: body.marketingOptOut,
           passwordReset: Boolean(passwordHash),
@@ -2003,6 +2243,7 @@ router.patch(
         status: result.status,
         dailyAdLimit: result.daily_ad_limit === null || result.daily_ad_limit === undefined ? null : Number(result.daily_ad_limit),
         monetizationVerified: Boolean(result.monetization_verified),
+        isVip: Boolean(result.is_vip),
         walletUnlockOverride: Boolean(result.wallet_unlock_override),
         createdAt: result.created_at,
         ...safetyView(result),
@@ -2446,6 +2687,76 @@ router.patch(
 );
 
 router.get(
+  '/fake-gate',
+  requirePermission('member:manage'),
+  h(async (_req, res) => {
+    const settings = await getPlatformSettings();
+    const [sharedIps, suspiciousReferrals, fastClaims] = await Promise.all([
+      query(
+        `SELECT signup_ip AS ip, COUNT(*)::int AS accounts,
+                json_agg(username ORDER BY created_at DESC) AS usernames
+         FROM users
+         WHERE sentinel_role IS NULL AND signup_ip IS NOT NULL AND signup_ip <> ''
+         GROUP BY signup_ip HAVING COUNT(*) > 1
+         ORDER BY COUNT(*) DESC LIMIT 20`,
+      ),
+      query(
+        `SELECT r.id, r.status, r.created_at,
+                ref.username AS referrer_username, ref.signup_ip AS referrer_ip,
+                rec.username AS referred_username, rec.signup_ip AS referred_ip,
+                ref.mobile AS referrer_mobile, rec.mobile AS referred_mobile
+         FROM referrals r
+         JOIN users ref ON ref.id = r.referrer_id
+         JOIN users rec ON rec.id = r.referred_id
+         WHERE ref.sentinel_role IS NULL AND rec.sentinel_role IS NULL
+           AND ((ref.signup_ip IS NOT NULL AND rec.signup_ip IS NOT NULL AND ref.signup_ip = rec.signup_ip)
+                OR (ref.mobile IS NOT NULL AND rec.mobile IS NOT NULL AND ref.mobile = rec.mobile))
+         ORDER BY r.created_at DESC LIMIT 20`,
+      ),
+      query(
+        `SELECT e.id, e.ad_id, u.username, a.title, e.created_at, e.completed_at,
+                ROUND(EXTRACT(EPOCH FROM (e.completed_at - e.created_at))::numeric, 1) AS seconds
+         FROM ad_engagements e
+         JOIN users u ON u.id = e.user_id
+         JOIN ads a ON a.id = e.ad_id
+         WHERE e.status = 'completed' AND e.completed_at IS NOT NULL
+           AND u.sentinel_role IS NULL
+           AND EXTRACT(EPOCH FROM (e.completed_at - e.created_at)) < 3
+         ORDER BY e.completed_at DESC LIMIT 20`,
+      ),
+    ]);
+    res.json({
+      settings: {
+        enabled: settings.fake_gate_enabled !== false,
+        graceSeconds: Number(settings.ad_grace_seconds ?? 2),
+        admobMinWatchSeconds: Number(settings.admob_min_watch_seconds ?? 5),
+      },
+      sharedIps: sharedIps.rows.map((row) => ({
+        ip: row.ip,
+        accounts: Number(row.accounts),
+        usernames: Array.isArray(row.usernames) ? row.usernames : [],
+      })),
+      suspiciousReferrals: suspiciousReferrals.rows.map((row) => ({
+        id: row.id,
+        status: row.status,
+        createdAt: row.created_at,
+        referrerUsername: row.referrer_username,
+        referredUsername: row.referred_username,
+        sameIp: Boolean(row.referrer_ip && row.referred_ip && row.referrer_ip === row.referred_ip),
+        sameMobile: Boolean(row.referrer_mobile && row.referred_mobile && row.referrer_mobile === row.referred_mobile),
+      })),
+      fastClaims: fastClaims.rows.map((row) => ({
+        id: row.id,
+        username: row.username,
+        adTitle: row.title,
+        seconds: Number(row.seconds),
+        completedAt: row.completed_at,
+      })),
+    });
+  }),
+);
+
+router.get(
   '/monitors',
   requirePermission('content:moderate'),
   h(async (_req, res) => {
@@ -2470,6 +2781,176 @@ router.get(
       categories: ALERT_CATEGORIES,
       severities: ALERT_SEVERITIES,
     });
+  }),
+);
+
+function mapDiamondPackage(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    diamonds: Number(row.diamonds),
+    bonusDiamonds: Number(row.bonus_diamonds || 0),
+    totalDiamonds: Number(row.diamonds) + Number(row.bonus_diamonds || 0),
+    pricePkr: Number(row.price_pkr),
+    priceUsd: Number(row.price_usd),
+    active: row.active !== false,
+    sortOrder: Number(row.sort_order || 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+const diamondPackageSchema = z.object({
+  name: z.string().trim().min(2).max(40).optional(),
+  diamonds: z.union([z.number(), z.string()]).optional(),
+  bonusDiamonds: z.union([z.number(), z.string()]).optional(),
+  pricePkr: z.union([z.number(), z.string()]).optional(),
+  priceUsd: z.union([z.number(), z.string()]).optional(),
+  active: z.boolean().optional(),
+  sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
+});
+
+function packageNumber(value, label, min, max, decimals = 8) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new ApiError(400, 'INVALID_PACKAGE', `${label} must be between ${min} and ${max}.`);
+  }
+  return n.toFixed(decimals);
+}
+
+router.get(
+  '/diamond-packages',
+  requirePermission('settings:withdrawal'),
+  h(async (_req, res) => {
+    const { rows } = await query('SELECT * FROM diamond_packages ORDER BY sort_order, created_at');
+    const { rows: stats } = await query(
+      `SELECT
+         COALESCE((SELECT SUM(balance_diamond) FROM wallets), 0) AS total_balance,
+         COALESCE((SELECT SUM(amount) FROM transactions WHERE type = 'diamond_deposit' AND status = 'completed'), 0) AS total_recharged,
+         COALESCE((SELECT SUM(amount) FROM transactions WHERE type = 'diamond_withdrawal' AND status = 'completed'), 0) AS total_withdrawn,
+         COALESCE((SELECT SUM(amount) FROM transactions WHERE type = 'diamond_convert_in'), 0) AS total_converted,
+         COALESCE((SELECT SUM(amount) FROM transactions WHERE type = 'diamond_gift_sent'), 0) AS total_gifted,
+         COALESCE((SELECT COUNT(*) FROM transactions WHERE type = 'diamond_deposit' AND status = 'pending'), 0)::int AS pending_deposits,
+         COALESCE((SELECT SUM(amount) FROM transactions WHERE type = 'diamond_deposit' AND status = 'pending'), 0) AS pending_deposit_amount,
+         COALESCE((SELECT COUNT(*) FROM transactions WHERE type = 'diamond_withdrawal' AND status = 'pending'), 0)::int AS pending_withdrawals,
+         COALESCE((SELECT SUM(amount) FROM transactions WHERE type = 'diamond_withdrawal' AND status = 'pending'), 0) AS pending_withdrawal_amount`,
+    );
+    res.json({
+      packages: rows.map(mapDiamondPackage),
+      overview: {
+        totalBalance: Number(stats[0].total_balance),
+        totalRecharged: Number(stats[0].total_recharged),
+        totalWithdrawn: Number(stats[0].total_withdrawn),
+        totalConverted: Number(stats[0].total_converted),
+        totalGifted: Number(stats[0].total_gifted),
+        pendingDeposits: { count: Number(stats[0].pending_deposits), total: Number(stats[0].pending_deposit_amount) },
+        pendingWithdrawals: { count: Number(stats[0].pending_withdrawals), total: Number(stats[0].pending_withdrawal_amount) },
+        liabilities: Number(stats[0].total_balance),
+      },
+    });
+  }),
+);
+
+router.post(
+  '/diamond-packages',
+  requirePermission('settings:withdrawal'),
+  h(async (req, res) => {
+    const body = diamondPackageSchema.parse(req.body || {});
+    if (!body.name) throw new ApiError(400, 'INVALID_PACKAGE', 'Package name is required.');
+    if (body.diamonds === undefined) throw new ApiError(400, 'INVALID_PACKAGE', 'Diamond amount is required.');
+    if (body.pricePkr === undefined || body.priceUsd === undefined) {
+      throw new ApiError(400, 'INVALID_PACKAGE', 'PKR and USD prices are required.');
+    }
+    const values = [
+      body.name,
+      packageNumber(body.diamonds, 'Diamonds', 1, 10000000, 8),
+      packageNumber(body.bonusDiamonds ?? 0, 'Bonus diamonds', 0, 10000000, 8),
+      packageNumber(body.pricePkr, 'PKR price', 1, 100000000, 2),
+      packageNumber(body.priceUsd, 'USD price', 0.01, 1000000, 2),
+      body.active !== false,
+      body.sortOrder ?? 100,
+    ];
+    const created = await withTx(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO diamond_packages
+          (id, name, diamonds, bonus_diamonds, price_pkr, price_usd, active, sort_order)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [uuid(), ...values],
+      );
+      await audit(client, req, 'diamond.package.create', 'diamond_package', rows[0].id, null, mapDiamondPackage(rows[0]));
+      return rows[0];
+    });
+    res.status(201).json({ package: mapDiamondPackage(created) });
+  }),
+);
+
+router.patch(
+  '/diamond-packages/:id',
+  requirePermission('settings:withdrawal'),
+  h(async (req, res) => {
+    const body = diamondPackageSchema.parse(req.body || {});
+    const updated = await withTx(async (client) => {
+      const { rows } = await client.query(
+        'SELECT * FROM diamond_packages WHERE id::text = $1 FOR UPDATE',
+        [String(req.params.id)],
+      );
+      const current = rows[0];
+      if (!current) throw new ApiError(404, 'PACKAGE_NOT_FOUND', 'Package not found.');
+      const next = {
+        name: body.name ?? current.name,
+        diamonds: body.diamonds !== undefined ? packageNumber(body.diamonds, 'Diamonds', 1, 10000000, 8) : current.diamonds,
+        bonus_diamonds: body.bonusDiamonds !== undefined
+          ? packageNumber(body.bonusDiamonds, 'Bonus diamonds', 0, 10000000, 8)
+          : current.bonus_diamonds,
+        price_pkr: body.pricePkr !== undefined ? packageNumber(body.pricePkr, 'PKR price', 1, 100000000, 2) : current.price_pkr,
+        price_usd: body.priceUsd !== undefined ? packageNumber(body.priceUsd, 'USD price', 0.01, 1000000, 2) : current.price_usd,
+        active: body.active ?? current.active,
+        sort_order: body.sortOrder ?? current.sort_order,
+      };
+      const { rows: saved } = await client.query(
+        `UPDATE diamond_packages
+         SET name=$2, diamonds=$3, bonus_diamonds=$4, price_pkr=$5, price_usd=$6, active=$7, sort_order=$8, updated_at=now()
+         WHERE id=$1 RETURNING *`,
+        [current.id, next.name, next.diamonds, next.bonus_diamonds, next.price_pkr, next.price_usd, next.active, next.sort_order],
+      );
+      await audit(client, req, 'diamond.package.update', 'diamond_package', current.id,
+        mapDiamondPackage(current), mapDiamondPackage(saved[0]));
+      return saved[0];
+    });
+    res.json({ package: mapDiamondPackage(updated) });
+  }),
+);
+
+router.delete(
+  '/diamond-packages/:id',
+  requirePermission('settings:withdrawal'),
+  h(async (req, res) => {
+    const result = await withTx(async (client) => {
+      const { rows } = await client.query(
+        'SELECT * FROM diamond_packages WHERE id::text = $1 FOR UPDATE',
+        [String(req.params.id)],
+      );
+      const current = rows[0];
+      if (!current) throw new ApiError(404, 'PACKAGE_NOT_FOUND', 'Package not found.');
+      const used = await client.query(
+        "SELECT 1 FROM transactions WHERE meta->>'packageId' = $1 LIMIT 1",
+        [current.id],
+      );
+      if (used.rows[0]) {
+        const { rows: saved } = await client.query(
+          'UPDATE diamond_packages SET active = FALSE, updated_at = now() WHERE id = $1 RETURNING *',
+          [current.id],
+        );
+        await audit(client, req, 'diamond.package.deactivate', 'diamond_package', current.id,
+          mapDiamondPackage(current), mapDiamondPackage(saved[0]));
+        return { deactivated: true, package: mapDiamondPackage(saved[0]) };
+      }
+      await client.query('DELETE FROM diamond_packages WHERE id = $1', [current.id]);
+      await audit(client, req, 'diamond.package.delete', 'diamond_package', current.id,
+        mapDiamondPackage(current), null);
+      return { deactivated: false };
+    });
+    res.json({ ok: true, ...result });
   }),
 );
 

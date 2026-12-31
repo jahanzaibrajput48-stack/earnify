@@ -29,6 +29,7 @@ import { FeedAdReel } from '../components/FeedAdReel.jsx';
 import { EmptyState, PageHead, Spinner } from '../components/ui.jsx';
 import { copyText } from '../lib/clipboard.js';
 import { cx, formatEfy, formatNumber, timeAgo } from '../lib/format.js';
+import { useBackHandler } from '../lib/backNav.js';
 
 const REWARD_LABELS = {
   daily_bonus: 'Daily streak bonus',
@@ -37,6 +38,8 @@ const REWARD_LABELS = {
   welcome_bonus: 'Welcome bonus',
   ad_reward: 'Ad reward',
   creator_earning: 'Creator earnings',
+  agency_commission: 'Agency commission',
+  first_gift_bonus: 'First gift bonus',
 };
 
 const TASK_ICONS = {
@@ -68,6 +71,11 @@ export function Activity() {
   const [repairOpen, setRepairOpen] = useState(false);
   const [claimAdOpen, setClaimAdOpen] = useState(false);
   const [levelAdOpen, setLevelAdOpen] = useState(false);
+  useBackHandler(() => {
+    if (levelAdOpen) { setLevelAdOpen(false); return; }
+    if (claimAdOpen) { setClaimAdOpen(false); return; }
+    if (repairOpen) setRepairOpen(false);
+  }, repairOpen || claimAdOpen || levelAdOpen);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -109,7 +117,7 @@ export function Activity() {
       refreshMe({ silent: true });
     } catch (error) {
       toast(error.message, 'error');
-      if (error.code === 'BONUS_CLAIMED' || error.code === 'STREAK_TASKS_INCOMPLETE') load({ silent: true });
+      if (error.code === 'BONUS_CLAIMED' || error.code === 'STREAK_TASKS_INCOMPLETE' || error.code === 'STREAK_AD_REQUIRED') load({ silent: true });
     } finally {
       setClaiming(false);
     }
@@ -168,9 +176,11 @@ export function Activity() {
   const tasksDone = dailyTasks.allDone;
   const claimLocked = !tasksDone && !streak.claimedToday;
 
+  const needsClaimAd = dailyTasks.adRequired && !streak.repairedToday;
+
   const startClaim = () => {
     if (claiming || streak.claimedToday || !tasksDone) return;
-    if (dailyTasks.adRequired) {
+    if (needsClaimAd) {
       setClaimAdOpen(true);
       return;
     }
@@ -192,7 +202,7 @@ export function Activity() {
       const result = await api.post('/activity/level-up');
       if (result.activity) setData(result.activity);
       const up = result.unlock?.level;
-      toast(up ? `Level up! Ab aap Lv ${up.levelNumber} ${up.name} par hain.` : 'Level up!', 'success');
+      toast(up ? `Level up! You are now Lv ${up.levelNumber} ${up.name}.` : 'Level up!', 'success');
       refreshMe({ silent: true });
     } catch (error) {
       toast(error.message, 'error');
@@ -232,7 +242,7 @@ export function Activity() {
                 : streak.repairedToday
                   ? `Streak repaired — claim ${formatEfy(streak.nextAmount)} EFY to continue at Day ${streak.nextStreak}.`
                   : tasksDone
-                    ? dailyTasks.adRequired
+                    ? needsClaimAd
                       ? `All tasks done! Watch 1 short ad, then claim ${formatEfy(streak.nextAmount)} EFY.`
                       : `All tasks done! Claim ${formatEfy(streak.nextAmount)} EFY now.`
                     : `Complete today’s ${dailyTasks.requiredCount} tasks below to unlock your ${formatEfy(streak.nextAmount)} EFY streak reward.`}
@@ -292,7 +302,7 @@ export function Activity() {
               ) : streak.canRepair ? (
                 <><Gift size={15} /> Start over · Claim {formatEfy(streak.nextAmount)} EFY</>
               ) : (
-                <><Gift size={15} /> {dailyTasks.adRequired ? 'Watch ad & claim' : 'Claim'} {formatEfy(streak.nextAmount)} EFY</>
+                <><Gift size={15} /> {needsClaimAd ? 'Watch ad & claim' : 'Claim'} {formatEfy(streak.nextAmount)} EFY</>
               )}
             </button>
             <span className="activity-claim-note">
@@ -302,7 +312,7 @@ export function Activity() {
                   ? `${dailyTasks.doneCount}/${dailyTasks.requiredCount} tasks done — finish all to turn the button gold`
                   : streak.canRepair
                     ? 'Without the repair ad your streak restarts at Day 1'
-                    : dailyTasks.adRequired && streak.nextStreak <= 7
+                    : needsClaimAd && streak.nextStreak <= 7
                       ? `Day ${streak.nextStreak} of the 7-day ladder · 1 short ad unlocks the claim`
                       : streak.nextStreak > 7
                         ? `Max tier reached · ${formatEfy(streak.ladder[streak.ladder.length - 1]?.amount || 0)} EFY per day`
@@ -365,7 +375,7 @@ export function Activity() {
             {tasksDone
               ? (streak.claimedToday
                 ? 'All set for today — come back tomorrow at 00:00 UTC.'
-                : (dailyTasks.adRequired
+                : (needsClaimAd
                   ? 'All tasks complete. Hit the gold streak button and watch your reward ad to claim.'
                   : 'All tasks complete. Hit the gold streak button to claim.'))
               : `Tasks reset every day at 00:00 UTC. ${dailyTasks.doneCount}/${dailyTasks.requiredCount} complete so far.`}
@@ -400,7 +410,7 @@ export function Activity() {
                 <div className="level-bar" aria-hidden="true"><span style={{ width: `${level.progress}%` }} /></div>
                 {level.canLevelUp && (
                   <div className="level-unlock-row">
-                    <span><Sparkles size={13} /> Requirements poori! 1 short ad dekhein aur Lv {level.nextLevelNumber} {level.nextName} unlock karein.</span>
+                    <span><Sparkles size={13} /> Requirements complete! Watch 1 short ad to unlock Lv {level.nextLevelNumber} {level.nextName}.</span>
                     <button type="button" className="btn btn-gold btn-sm" onClick={() => setLevelAdOpen(true)}>
                       <Play size={13} /> Level Unlock
                     </button>

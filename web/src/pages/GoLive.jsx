@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, Camera, Mic, MicOff, Music, RefreshCw, Radio, X,
+  ArrowLeft, Camera, CameraOff, Mic, MicOff, Music, RefreshCw, Radio, X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { cx } from '../lib/format.js';
 import {
-  LIVE_ASPECTS, applyCameraQuality, createMicMix, createStageRenderer, openCameraStream, resolutionForAspect,
+  DEFAULT_WALLPAPER, LIVE_ASPECTS, applyCameraQuality, createMicMix, createStageRenderer,
+  openCameraStream, openMicStream, resolutionForAspect,
 } from '../lib/liveCapture.js';
+import { fetchWallpapers, findWallpaper, getCachedWallpapers } from '../lib/wallpapers.js';
 import { fetchLenses, findLens, getCachedLenses } from '../lib/lenses.js';
 import { liveSession, pickWebmMime, reportHostDiag, startHostBroadcast, initialCaptureShortSide } from '../lib/liveStream.js';
 
@@ -81,6 +83,8 @@ export function GoLive() {
   const navigate = useNavigate();
   const { toast, user, platform, isAdmin } = useApp();
   const liveMode = platform?.liveAccessMode || 'auto';
+  const cameraAllowed = platform?.liveCameraEnabled !== false;
+  const micAllowed = platform?.liveMicEnabled !== false;
   const canGoLive = Boolean(isAdmin || (user?.role && user.role !== 'USER'))
     || (liveMode !== 'stop' && Boolean(user?.monetizationVerified));
   const videoRef = useRef(null);
@@ -92,7 +96,12 @@ export function GoLive() {
   const musicRef = useRef(null);
   const tickRef = useRef(null);
   const mounted = useRef(true);
-  const micOnRef = useRef(true);
+  const micOnRef = useRef(micAllowed);
+  const facingRef = useRef('user');
+  const ratioRef = useRef('9:16');
+  const cameraOnRef = useRef(cameraAllowed);
+  const wallpaperRef = useRef(findWallpaper(getCachedWallpapers(), DEFAULT_WALLPAPER).key || DEFAULT_WALLPAPER);
+  const cameraBusyRef = useRef(false);
   const flipBusyRef = useRef(false);
 
   const [status, setStatus] = useState('starting');
@@ -100,8 +109,12 @@ export function GoLive() {
   const [error, setError] = useState(null);
   const [facing, setFacing] = useState('user');
   const [ratio, setRatio] = useState('9:16');
+  const [cameraOn, setCameraOn] = useState(cameraAllowed);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [wallpaper, setWallpaper] = useState(() => findWallpaper(getCachedWallpapers(), DEFAULT_WALLPAPER).key || DEFAULT_WALLPAPER);
+  const [wallpapers, setWallpapers] = useState(() => getCachedWallpapers());
   const [filter, setFilter] = useState('');
-  const [micOn, setMicOn] = useState(true);
+  const [micOn, setMicOn] = useState(micAllowed);
   const [music, setMusic] = useState('');
   const [musicOpen, setMusicOpen] = useState(false);
   const [caption, setCaption] = useState('');
@@ -114,6 +127,17 @@ export function GoLive() {
     let alive = true;
     fetchLenses().then((list) => {
       if (alive) setLenses(list);
+    }).catch(() => {});
+    fetchWallpapers().then((list) => {
+      if (!alive) return;
+      setWallpapers(list);
+      rendererRef.current?.setWallpapers(list);
+      if (!list.some((item) => item.key === wallpaperRef.current)) {
+        const nextKey = list[0]?.key || DEFAULT_WALLPAPER;
+        wallpaperRef.current = nextKey;
+        setWallpaper(nextKey);
+        rendererRef.current?.setWallpaper(nextKey);
+      }
     }).catch(() => {});
     return () => { alive = false; };
   }, []);
@@ -130,7 +154,8 @@ export function GoLive() {
       video.play?.().catch(() => {});
     }
     streamRef.current = nextStream;
-    setFacing(achievedFacing);
+    facingRef.current = achievedFacing;
+    if (mounted.current) setFacing(achievedFacing);
     if (micMixRef.current) {
       micMixRef.current.attach(nextStream);
       micMixRef.current.setEnabled(micOnRef.current);
@@ -139,24 +164,153 @@ export function GoLive() {
 
   const openCamera = useCallback(async (mode, aspect) => {
     setError(null);
+    if (!cameraAllowed) {
+      try {
+        const voiceStream = micAllowed ? await openMicStream() : new MediaStream();
+        if (!mounted.current) {
+          voiceStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        applyStream(voiceStream, facingRef.current);
+        cameraOnRef.current = false;
+        setCameraOn(false);
+        rendererRef.current?.setCameraOn(false);
+        setCameraReady(true);
+        setStatus((value) => (value === 'starting' || value === 'error' ? 'ready' : value));
+        toast(micAllowed ? 'Camera is off (set by admin). Voice live with wallpaper is ready.' : 'Camera and microphone are off (set by admin). Wallpaper live is ready.', 'info');
+        return;
+      } catch {
+        if (!mounted.current) return;
+        setError('Microphone is unavailable. Tap Retry.');
+        setStatus('error');
+        return;
+      }
+    }
     try {
-      const { stream, facing: achieved } = await openCameraStream(mode, aspect || ratio);
+      const { stream, facing: achieved } = await openCameraStream(mode, aspect || ratioRef.current);
       if (!mounted.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
       applyStream(stream, achieved);
+      cameraOnRef.current = true;
+      setCameraOn(true);
+      rendererRef.current?.setCameraOn(true);
       setCameraReady(true);
       setStatus((value) => (value === 'starting' || value === 'error' ? 'ready' : value));
     } catch (err) {
       if (!mounted.current) return;
+      // No camera (or permission blocked): keep going with voice-only live + wallpapers.
+      try {
+        const micStream = micAllowed ? await openMicStream() : new MediaStream();
+        if (!mounted.current) {
+          micStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        applyStream(micStream, facingRef.current);
+        cameraOnRef.current = false;
+        setCameraOn(false);
+        rendererRef.current?.setCameraOn(false);
+        setCameraReady(true);
+        setStatus((value) => (value === 'starting' || value === 'error' ? 'ready' : value));
+        toast(micAllowed ? 'Camera is off. Voice live with wallpaper is ready.' : 'Camera and microphone are off. Wallpaper live is ready.', 'info');
+        return;
+      } catch { /* microphone also blocked — show the error below */ }
       const denied = err?.name === 'NotAllowedError' || err?.name === 'SecurityError';
       setError(denied
-        ? 'Camera permission allowed nahi hai. Browser me camera allow karein aur Retry camera dabayein.'
-        : 'Camera start nahi ho saka. Retry camera dabayein.');
+        ? 'Camera and microphone access are blocked. Allow them in your browser and tap Retry.'
+        : 'Camera could not start and microphone is unavailable. Tap Retry.');
       setStatus('error');
     }
-  }, [applyStream, ratio]);
+  }, [applyStream, cameraAllowed, micAllowed, toast]);
+
+  // Switches between camera live and voice-only live (wallpaper) without touching
+  // the canvas track, so the broadcast keeps running smoothly for viewers.
+  const setCameraMode = useCallback(async (nextOn) => {
+    const wantOn = Boolean(nextOn);
+    if (cameraBusyRef.current) return cameraOnRef.current;
+    if (wantOn && !cameraAllowed) {
+      toast('Camera is disabled by admin right now.', 'info');
+      return cameraOnRef.current;
+    }
+    if (wantOn === cameraOnRef.current) return cameraOnRef.current;
+    cameraBusyRef.current = true;
+    if (mounted.current) setCameraBusy(true);
+    try {
+      if (!wantOn) {
+        let micStream;
+        try {
+          micStream = micAllowed ? await openMicStream() : new MediaStream();
+        } catch {
+          throw new Error('Allow microphone access to switch to voice live.');
+        }
+        if (!mounted.current && !liveSession.active) {
+          micStream.getTracks().forEach((track) => track.stop());
+          return cameraOnRef.current;
+        }
+        const old = streamRef.current;
+        applyStream(micStream, facingRef.current);
+        cameraOnRef.current = false;
+        if (mounted.current) setCameraOn(false);
+        rendererRef.current?.setCameraOn(false);
+        old?.getTracks().forEach((track) => { try { track.stop(); } catch { /* ignore */ } });
+        return false;
+      }
+      let opened;
+      try {
+        opened = await openCameraStream(facingRef.current, ratioRef.current);
+      } catch {
+        throw new Error('Camera is not available on this device.');
+      }
+      if (!mounted.current && !liveSession.active) {
+        opened.stream.getTracks().forEach((track) => track.stop());
+        return cameraOnRef.current;
+      }
+      const old = streamRef.current;
+      applyStream(opened.stream, opened.facing);
+      cameraOnRef.current = true;
+      if (mounted.current) setCameraOn(true);
+      rendererRef.current?.setCameraOn(true);
+      old?.getTracks().forEach((track) => { try { track.stop(); } catch { /* ignore */ } });
+      return true;
+    } finally {
+      cameraBusyRef.current = false;
+      if (mounted.current) setCameraBusy(false);
+      if (liveSession.active) {
+        try { window.dispatchEvent(new CustomEvent('earnify:host-stream', { detail: {} })); } catch { /* ignore */ }
+      }
+    }
+  }, [applyStream, cameraAllowed, micAllowed, toast]);
+
+  const toggleCamera = useCallback(async () => {
+    if (!cameraAllowed) {
+      toast('Camera is disabled by admin right now.', 'info');
+      return;
+    }
+    if (!['ready', 'countdown'].includes(status) || cameraBusyRef.current) return;
+    if (!cameraOnRef.current) {
+      // Turning the camera on needs permission; voice→camera can happen any time before live starts.
+    }
+    try {
+      await setCameraMode(!cameraOnRef.current);
+    } catch (err) {
+      toast(err?.message || 'Camera could not switch.', 'error');
+    }
+  }, [cameraAllowed, setCameraMode, status, toast]);
+
+  const selectWallpaper = useCallback((key) => {
+    const next = key || wallpapers[0]?.key || DEFAULT_WALLPAPER;
+    wallpaperRef.current = next;
+    setWallpaper(next);
+    rendererRef.current?.setWallpaper(next);
+    if (liveSession.active) {
+      try { window.dispatchEvent(new CustomEvent('earnify:host-stream', { detail: {} })); } catch { /* ignore */ }
+    }
+  }, [wallpapers]);
+
+  useEffect(() => {
+    ratioRef.current = ratio;
+  }, [ratio]);
 
   useEffect(() => {
     mounted.current = true;
@@ -176,7 +330,13 @@ export function GoLive() {
 
   useEffect(() => {
     if (!cameraReady || !videoRef.current || !previewRef.current) return undefined;
-    const renderer = createStageRenderer(videoRef.current, previewRef.current, ratio, { shortSide: initialCaptureShortSide(), lens });
+    const renderer = createStageRenderer(videoRef.current, previewRef.current, ratio, {
+      shortSide: initialCaptureShortSide(),
+      lens,
+      cameraOn: cameraOnRef.current,
+      wallpaper: wallpaperRef.current,
+      wallpapers,
+    });
     rendererRef.current = renderer;
     return () => {
       if (liveSession.active) return; // canvases keep feeding the live stream
@@ -191,9 +351,26 @@ export function GoLive() {
   }, [lens]);
 
   useEffect(() => {
+    rendererRef.current?.setWallpapers(wallpapers);
+  }, [wallpapers]);
+
+  useEffect(() => {
+    if (!cameraAllowed && cameraOnRef.current && ['ready', 'countdown'].includes(status)) {
+      setCameraMode(false).catch(() => {});
+    }
+  }, [cameraAllowed, status, setCameraMode]);
+
+  useEffect(() => {
+    if (micAllowed) return;
+    micOnRef.current = false;
+    if (mounted.current) setMicOn(false);
+    micMixRef.current?.setEnabled(false);
+  }, [micAllowed]);
+
+  useEffect(() => {
     if (!cameraReady) return;
     const current = streamRef.current;
-    if (current) applyCameraQuality(current, ratio);
+    if (current && cameraOnRef.current) applyCameraQuality(current, ratio);
   }, [cameraReady, ratio]);
 
   const ensureAudioCtx = () => {
@@ -216,15 +393,20 @@ export function GoLive() {
   };
 
   const flipCamera = useCallback(async () => {
+    if (!cameraAllowed) {
+      toast('Camera is disabled by admin right now.', 'info');
+      return;
+    }
     if (!['ready', 'recording', 'countdown'].includes(status) || flipBusyRef.current) return;
+    if (!cameraOnRef.current) return;
     flipBusyRef.current = true;
-    const target = facing === 'user' ? 'environment' : 'user';
-    const currentSide = facing;
+    const currentSide = facingRef.current;
+    const target = currentSide === 'user' ? 'environment' : 'user';
     const previous = streamRef.current;
     streamRef.current = null;
     previous?.getTracks().forEach((track) => track.stop());
     try {
-      const { stream, facing: achieved } = await openCameraStream(target, ratio);
+      const { stream, facing: achieved } = await openCameraStream(target, ratioRef.current);
       if (!mounted.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
@@ -233,18 +415,22 @@ export function GoLive() {
     } catch (err) {
       if (!mounted.current) return;
       try {
-        const { stream, facing: achieved } = await openCameraStream(currentSide, ratio);
+        const { stream, facing: achieved } = await openCameraStream(currentSide, ratioRef.current);
         applyStream(stream, achieved);
-        toast('Is device par dusra camera nahi mila.', 'info');
+        toast('No second camera found on this device.', 'info');
       } catch {
-        toast('Camera flip nahi ho saka — live rok kar dobara try karein.', 'error');
+        toast('Camera flip failed — turn the camera on again.', 'error');
       }
     } finally {
       flipBusyRef.current = false;
     }
-  }, [applyStream, facing, ratio, status, toast]);
+  }, [applyStream, cameraAllowed, status, toast]);
 
   const toggleMic = () => {
+    if (!micAllowed) {
+      toast('Microphone is disabled by admin right now.', 'info');
+      return;
+    }
     const next = !micOn;
     micOnRef.current = next;
     setMicOn(next);
@@ -255,12 +441,12 @@ export function GoLive() {
     const stream = streamRef.current;
     const renderer = rendererRef.current;
     if (!stream || !renderer) {
-      toast('Camera tayyar nahi — retry karein.', 'error');
+      toast('Camera is not ready — tap Retry.', 'error');
       setStatus('ready');
       return;
     }
     if (!window.MediaRecorder || !pickWebmMime()) {
-      setError('Is browser me live broadcast support nahi hai — Chrome/Edge se try karein.');
+      setError('Live broadcast is not supported in this browser — try Chrome or Edge.');
       setStatus('error');
       return;
     }
@@ -275,10 +461,10 @@ export function GoLive() {
     }
     let combined;
     try {
-      // Broadcast the composited canvas track so the selected lens filter and the
-      // adaptive resolution ladder are really visible to viewers.
+      // Broadcast the composited canvas track so camera, wallpaper, lens and the
+      // adaptive resolution ladder are all visible to viewers.
       const videoTracks = renderer.stream().getVideoTracks();
-      if (!videoTracks.length) throw new Error('Camera video track nahi mila.');
+      if (!videoTracks.length) throw new Error('Video track is not available.');
       combined = new MediaStream([...videoTracks, ...audioTracks]);
     } catch (err) {
       micMixRef.current?.stop();
@@ -324,8 +510,10 @@ export function GoLive() {
         renderer.setLens(nextLens);
       };
       liveSession.swapSourceCamera = async (target) => {
+        if (!cameraAllowed) throw new Error('Camera is disabled by admin right now.');
+        if (!cameraOnRef.current) throw new Error('Turn the camera on first.');
         const old = streamRef.current;
-        const { stream: fresh, facing: achieved } = await openCameraStream(target, ratio);
+        const { stream: fresh, facing: achieved } = await openCameraStream(target, ratioRef.current);
         if (!mounted.current && !liveSession.active) {
           fresh.getTracks().forEach((track) => track.stop());
           return null;
@@ -341,6 +529,16 @@ export function GoLive() {
         micMixRef.current?.setEnabled(on);
       };
       liveSession.hostMicGet = () => micOnRef.current;
+      liveSession.hostCameraGet = () => cameraOnRef.current;
+      liveSession.hostWallpaperGet = () => wallpaperRef.current;
+      liveSession.setHostCamera = (on) => {
+        if (on && !cameraAllowed) return Promise.resolve(cameraOnRef.current);
+        return setCameraMode(Boolean(on));
+      };
+      liveSession.setHostWallpaper = (key) => {
+        selectWallpaper(key);
+        return wallpaperRef.current;
+      };
       const stopStream = liveSession.teardown;
       liveSession.teardown = () => {
         try { renderer.stop(); } catch { /* ignore */ }
@@ -360,14 +558,14 @@ export function GoLive() {
         api.post(`/live/${post.id}/end`).catch(() => {});
       }
       if (!mounted.current) return;
-      setError(err.message || 'Live broadcast start nahi ho saka.');
+      setError(err.message || 'Live broadcast could not start.');
       setStatus('error');
       return;
     }
     setStatus('recording');
-    toast('Live shuru ho gayi 🎉', 'success');
+    toast('Live started 🎉', 'success');
     navigate(`/live/${post.id}`);
-  }, [caption, filter, navigate, ratio, toast, stopMusic]);
+  }, [applyStream, cameraAllowed, caption, filter, navigate, ratio, selectWallpaper, setCameraMode, stopMusic, toast]);
 
   const startLive = () => {
     if (status !== 'ready') return;
@@ -393,20 +591,22 @@ export function GoLive() {
           <Radio size={26} />
           <strong>
             {liveMode === 'stop'
-              ? 'Live admin ne temporarily pause kiya hai'
-              : 'Go Live sirf verified (monetized) creators ke liye hai'}
+              ? 'Live is paused by admin right now'
+              : 'Go Live is for verified (monetized) creators only'}
           </strong>
-          <button type="button" className="btn" onClick={() => navigate(-1)}>Wapas jayein</button>
+          <button type="button" className="btn" onClick={() => navigate(-1)}>Go back</button>
         </div>
       </div>
     );
   }
 
+  const busy = status === 'uploading' || status === 'starting';
+
   return (
     <div className="go-live">
       <div className="gl-stage">
         <video ref={videoRef} className="gl-source" autoPlay playsInline muted />
-        <canvas ref={previewRef} className={cx('gl-canvas', facing === 'user' && 'is-front')} />
+        <canvas ref={previewRef} className={cx('gl-canvas', cameraOn && facing === 'user' && 'is-front')} />
       </div>
 
       <header className="gl-top">
@@ -422,13 +622,25 @@ export function GoLive() {
       </header>
 
       <div className="gl-rail">
-        <button type="button" className="gl-rail-btn" onClick={flipCamera} disabled={status === 'uploading' || status === 'starting'}>
+        <button
+          type="button"
+          className={cx('gl-rail-btn', !cameraOn && 'is-off')}
+          onClick={toggleCamera}
+          disabled={busy || !cameraAllowed}
+          aria-label={cameraOn ? 'Turn camera off' : 'Turn camera on'}
+          title={cameraAllowed ? undefined : 'Camera is disabled by admin'}
+        >
+          <span className="gl-rail-icon">{cameraOn ? <Camera size={18} /> : <CameraOff size={18} />}</span>
+          {cameraOn ? 'Camera' : 'Cam off'}
+        </button>
+        <button type="button" className="gl-rail-btn" onClick={flipCamera} disabled={busy || !cameraOn || !cameraAllowed}>
+
           <span className="gl-rail-icon"><RefreshCw size={18} /></span>
           Flip
         </button>
-        <button type="button" className={cx('gl-rail-btn', !micOn && 'is-off')} onClick={toggleMic} disabled={status === 'uploading' || status === 'starting'}>
-          <span className="gl-rail-icon">{micOn ? <Mic size={18} /> : <MicOff size={18} />}</span>
-          {micOn ? 'Mic on' : 'Mic off'}
+        <button type="button" className={cx('gl-rail-btn', (!micOn || !micAllowed) && 'is-off')} onClick={toggleMic} disabled={busy || !micAllowed} title={micAllowed ? undefined : 'Microphone is disabled by admin'}>
+          <span className="gl-rail-icon">{micOn && micAllowed ? <Mic size={18} /> : <MicOff size={18} />}</span>
+          {!micAllowed ? 'Mic off' : micOn ? 'Mic on' : 'Mic off'}
         </button>
         <button type="button" className={cx('gl-rail-btn', music && 'is-on')} onClick={() => setMusicOpen(true)} disabled={status !== 'ready'}>
           <span className="gl-rail-icon"><Music size={18} /></span>
@@ -437,6 +649,27 @@ export function GoLive() {
       </div>
 
       <div className="gl-bottom">
+        {status === 'ready' && !cameraOn && (
+          <>
+            <div className="gl-ratio-row gl-wall-row" role="group" aria-label="Live wallpaper">
+              <span className="gl-ratio-label">Wallpaper</span>
+              {wallpapers.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={cx('gl-ratio-chip', wallpaper === item.key && 'active')}
+                  onClick={() => selectWallpaper(item.key)}
+                  title={item.label}
+                >
+                  {item.imageUrl ? <img className="gl-wall-thumb" src={item.imageUrl} alt="" /> : item.emoji} {item.label}
+                </button>
+              ))}
+            </div>
+            <span className="gl-ratio-hint">
+              Camera is off — viewers see this wallpaper while you host with voice.
+            </span>
+          </>
+        )}
         {status === 'ready' && (
           <div className="gl-ratio-row" role="group" aria-label="Live aspect ratio">
             <span className="gl-ratio-label">Ratio</span>
@@ -453,9 +686,9 @@ export function GoLive() {
             ))}
           </div>
         )}
-        {status === 'ready' && (
+        {status === 'ready' && cameraOn && (
           <span className="gl-ratio-hint">
-            Landscape live ke liye phone landscape me ghumayein — viewers ko video khud landscape milegi aur wo vertical/landscape toggle kar sakte hain.
+            For landscape live, rotate your phone — viewers get the landscape video and can switch vertical/landscape.
           </span>
         )}
         <div className="gl-filters">
@@ -476,7 +709,7 @@ export function GoLive() {
           className="gl-caption"
           value={caption}
           onChange={(event) => setCaption(event.target.value)}
-          placeholder="Live ka title likhein…"
+          placeholder="Write a live title…"
           maxLength={120}
           disabled={status !== 'ready'}
         />
@@ -486,14 +719,14 @@ export function GoLive() {
           </button>
         )}
         {status === 'recording' && (
-          <span className="gl-note">Live room khul raha hai…</span>
+          <span className="gl-note">Opening live room…</span>
         )}
-        {status === 'starting' && <span className="gl-note">Camera start ho raha hai…</span>}
-        {status === 'uploading' && <span className="gl-note"><span className="gl-spin" /> Live room ban raha hai…</span>}
+        {status === 'starting' && <span className="gl-note">Starting camera…</span>}
+        {status === 'uploading' && <span className="gl-note"><span className="gl-spin" /> Creating live room…</span>}
         {status === 'countdown' && <span className="gl-countdown">{count}</span>}
         {(status === 'ready' || status === 'recording') && (
           <span className="gl-note">
-            Koi time limit nahi — live room mein ja kar viewers aur likes dekh sakte hain, wahan se End bhi hoti hai.
+            No time limit — open the live room to see viewers and likes, and end the live from there.
           </span>
         )}
       </div>
@@ -504,7 +737,7 @@ export function GoLive() {
           <div className="lr-sheet gl-music-sheet" role="dialog" aria-label="Background sound">
             <div className="lr-sheet-head">
               <strong>Background sound</strong>
-              <span className="lr-balance">Live loop me sunai dega</span>
+              <span className="lr-balance">Plays in the live loop</span>
               <button type="button" className="lr-icon-btn" onClick={() => setMusicOpen(false)} aria-label="Close">
                 <X size={15} />
               </button>
@@ -529,11 +762,11 @@ export function GoLive() {
         <div className="gl-error-overlay">
           <div className="gl-error-card">
             <Camera size={26} />
-            <strong>Kuch masla hua</strong>
+            <strong>Something went wrong</strong>
             <span>{error}</span>
             <div className="gl-error-actions">
               <button type="button" className="btn btn-primary" onClick={() => openCamera(facing, ratio)}>Retry camera</button>
-              <button type="button" className="btn" onClick={() => navigate(-1)}>Wapas jayein</button>
+              <button type="button" className="btn" onClick={() => navigate(-1)}>Go back</button>
             </div>
           </div>
         </div>

@@ -11,6 +11,7 @@ import { useCall } from '../context/CallContext.jsx';
 import { Avatar } from '../components/Avatar.jsx';
 import { GroupThread } from '../components/GroupThread.jsx';
 import { CoinMark } from '../components/Coin.jsx';
+import { NetworkAd } from '../components/NetworkAd.jsx';
 import { EmptyState, Spinner } from '../components/ui.jsx';
 import { copyText } from '../lib/clipboard.js';
 import { cx, formatEfy, timeAgo } from '../lib/format.js';
@@ -419,7 +420,7 @@ export function Messages() {
         return current.filter((item) => item.id !== person.id);
       }
       if (current.length >= 49) {
-        toast('Group me max 50 members ho sakte hain.', 'error');
+        toast('A group can have at most 50 members.', 'error');
         return current;
       }
       return [...current, person];
@@ -587,7 +588,7 @@ export function Messages() {
     if (!editing || editBusy) return;
     const body = editing.body.trim();
     if (!body) {
-      toast('Message khali nahi ho sakti.', 'error');
+      toast('Message cannot be empty.', 'error');
       return;
     }
     setEditBusy(true);
@@ -850,7 +851,7 @@ export function Messages() {
             </div>
           ) : filteredConversations.length === 0 && filteredGroups.length === 0 ? (
             <p className="msg-list-empty">
-              {inboxFilter === 'unread' ? 'Sab messages read ho chuke hain.' : inboxFilter === 'pinned' ? 'Koi pinned chat nahi hai.' : 'Nothing matched that name.'}
+              {inboxFilter === 'unread' ? 'All messages are read.' : inboxFilter === 'pinned' ? 'No pinned chat.' : 'Nothing matched that name.'}
             </p>
           ) : (
             <>
@@ -928,6 +929,7 @@ export function Messages() {
               )}
             </>
           )}
+          <NetworkAd placement="messages" className="messages-network-ad" />
         </div>
 
         <div className="msg-list-foot">
@@ -1330,7 +1332,7 @@ export function Messages() {
                     </button>
                   </div>
                   <div className="row between fs-9 muted" style={{ marginTop: 5 }}>
-                    <span>Partner ek tap me pay karega · note textarea me likhein</span>
+                    <span>Your partner pays in one tap · add a note in the textarea</span>
                     <span className="row gap-4">
                       {[10, 25, 50].map((value) => (
                         <button key={value} type="button" className="tip-quick" onClick={() => setReqAmount(String(value))}>{value}</button>
@@ -1572,7 +1574,7 @@ export function Messages() {
               {groupSearching ? (
                 <div className="msg-list-loading"><Spinner /></div>
               ) : groupSearch.trim() && groupPeople.length === 0 ? (
-                <p className="group-hint">Koi user nahi mila.</p>
+                <p className="group-hint">No user found.</p>
               ) : (
                 groupPeople.map((person) => {
                   const selected = groupSelected.some((item) => item.id === person.id);

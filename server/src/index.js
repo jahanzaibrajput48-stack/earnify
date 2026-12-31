@@ -31,17 +31,20 @@ import storyRoutes from './routes/stories.js';
 import liveRoutes from './routes/live.js';
 import { setupLiveRelay, closeLiveRelay } from './services/live-relay.js';
 import boostRoutes from './routes/boosts.js';
+import agencyRoutes from './routes/agency.js';
 import adminRoutes from './routes/admin.js';
 import prelaunchRoutes from './routes/prelaunch.js';
 import monitorRoutes from './routes/monitor.js';
 import emailRoutes from './routes/email.js';
 import appRoutes from './routes/app.js';
 import { adminLensRouter, publicLensRouter } from './routes/lenses.js';
+import liveAdminRoutes from './routes/liveAdmin.js';
 import { createAlert } from './services/alerts.js';
 import { startSentinel, stopSentinel } from './services/sentinel.js';
 import { runMaintenance } from './services/maintenance.js';
 import { ensureHashtagChains } from './services/hashtags.js';
 import { parseAdsterraBanner } from './services/economy.js';
+import { cloudStorageEnabled, isMediaName, publicMediaUrl } from './services/storage.js';
 
 async function bootstrapDatabase() {
   await initDb();
@@ -142,6 +145,14 @@ function createApp({ onShutdownRequest } = {}) {
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: false }));
   app.use(cookieParser());
+  if (cloudStorageEnabled()) {
+    app.get('/uploads/:file', (req, res, next) => {
+      const file = String(req.params.file || '');
+      if (!isMediaName(file)) return next();
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+      res.redirect(302, publicMediaUrl(file));
+    });
+  }
   app.use(
     '/uploads',
     express.static(UPLOAD_DIR, {
@@ -200,6 +211,15 @@ function createApp({ onShutdownRequest } = {}) {
   });
   app.use('/api/prelaunch', prelaunchLimiter);
 
+  const clientErrorLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    limit: 30,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { error: { code: 'RATE_LIMITED', message: 'Too many error reports. Please wait a moment.' } },
+  });
+  app.use('/api/client-errors', clientErrorLimiter);
+
   const isLiveStreamPath = (req) => /^\/live\/[0-9a-f-]{36}\/(stream|stream-chunk)$/i.test(req.path);
   const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -247,10 +267,12 @@ function createApp({ onShutdownRequest } = {}) {
   app.use('/api', publicLensRouter);
   app.use('/api', liveRoutes);
   app.use('/api', boostRoutes);
+  app.use('/api', agencyRoutes);
   app.use('/api', monitorRoutes);
   app.use('/api', emailRoutes);
   app.use('/api', appRoutes);
   app.use('/api/admin/lenses', adminLensRouter);
+  app.use('/api/admin/live', liveAdminRoutes);
   app.use('/api/admin', adminRoutes);
 
   app.post('/api/system/shutdown', (req, res) => {
@@ -302,7 +324,7 @@ function createApp({ onShutdownRequest } = {}) {
       const pub = String(rows[0]?.adsense_client || '').replace(/^ca-/, '').trim();
       if (/^pub-\d{10,20}$/.test(pub)) return res.send(`google.com, ${pub}, DIRECT, f08c47fec0942fa0\n`);
     } catch { /* fall through */ }
-    res.send('# Earnify ads.txt — AdSense publisher ID Admin → Engine settings me set karein.\n');
+    res.send('# Earnify ads.txt — set your AdSense publisher ID in Admin → Engine settings.\n');
   });
 
   // Adsterra banner frame: a real same-origin document per slot (srcdoc runs on

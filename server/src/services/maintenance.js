@@ -5,6 +5,9 @@ const STATEMENTS = [
   ['password_resets', "DELETE FROM password_resets WHERE expires_at < now() - interval '1 day'"],
   ['admin_otps', "DELETE FROM admin_otps WHERE expires_at < now() - interval '1 day'"],
   ['live_presence', "DELETE FROM live_presence WHERE last_seen < now() - interval '1 day'"],
+  ['stale_ad_engagements', "UPDATE ad_engagements SET status = 'expired' WHERE status = 'pending' AND created_at < now() - interval '2 hours'"],
+  ['pending_registrations', "DELETE FROM pending_registrations WHERE created_at < now() - interval '1 day'"],
+  ['resolved_alerts', "DELETE FROM system_alerts WHERE status = 'resolved' AND updated_at < now() - interval '30 days'"],
 ];
 
 export async function runMaintenance() {

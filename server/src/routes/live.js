@@ -21,6 +21,7 @@ import {
   getWallet,
 } from '../services/economy.js';
 import { liveLog } from '../services/live-debug.js';
+import { computeAgencyCommission, recordAgencyCommission } from '../services/agency.js';
 import { mapPost, POST_SELECT } from '../services/serializers.js';
 import { createAlert } from '../services/alerts.js';
 import { syncUserLevel } from '../services/levels.js';
@@ -31,6 +32,7 @@ import { ApiError, dec, h, isAdminRole, money, roundMoney, uuid } from '../utils
 const router = Router();
 
 const LIVE_NSFW_BLOCK_SCORE = 0.75;
+const FIRST_GIFT_BONUS_EFY = 30;
 
 const LENS_KEY_RE = /^[a-z0-9_-]{0,32}$/;
 const PRESENCE_WINDOW = "interval '45 seconds'";
@@ -165,20 +167,25 @@ async function buildLiveState(postId) {
   const post = await loadLive(postId);
   const [giftRows, totalRows, topRows, messageRows, superRows, cohostRows, challenge, race] = await Promise.all([
     query(
-      `SELECT g.*, u.username AS sender_username, u.display_name AS sender_display_name,
+      `SELECT g.*, COALESCE(gf.animation, 'sparkle') AS animation,
+              u.username AS sender_username, u.display_name AS sender_display_name,
               u.avatar_url AS sender_avatar_url, u.avatar_color AS sender_avatar_color
        FROM live_gifts g JOIN users u ON u.id = g.sender_id
+       LEFT JOIN gifts gf ON gf.id = g.gift_id
        WHERE g.post_id = $1::uuid ORDER BY g.created_at DESC LIMIT 30`,
       [post.id],
     ),
     query(
-      'SELECT COALESCE(SUM(price_efy), 0) AS efy, COUNT(*)::int AS c FROM live_gifts WHERE post_id = $1::uuid',
+      `SELECT COALESCE(SUM(price_efy) FILTER (WHERE COALESCE(currency, 'efy') = 'efy'), 0) AS efy,
+              COALESCE(SUM(price_efy) FILTER (WHERE currency = 'diamond'), 0) AS diamond,
+              COUNT(*)::int AS c
+       FROM live_gifts WHERE post_id = $1::uuid`,
       [post.id],
     ),
     query(
       `SELECT u.username, u.display_name, u.avatar_url, u.avatar_color, SUM(g.price_efy) AS total
        FROM live_gifts g JOIN users u ON u.id = g.sender_id
-       WHERE g.post_id = $1::uuid
+       WHERE g.post_id = $1::uuid AND COALESCE(g.currency, 'efy') = 'efy'
        GROUP BY u.id ORDER BY total DESC LIMIT 3`,
       [post.id],
     ),
@@ -204,7 +211,11 @@ async function buildLiveState(postId) {
   return {
     post,
     gifts: giftRows.rows.map(giftEvent),
-    totals: { efy: Number(totalRows.rows[0].efy), count: Number(totalRows.rows[0].c) },
+    totals: {
+      efy: Number(totalRows.rows[0].efy),
+      diamond: Number(totalRows.rows[0].diamond || 0),
+      count: Number(totalRows.rows[0].c),
+    },
     topSupporters: topRows.rows.map((row) => ({
       username: row.username,
       displayName: row.display_name,
@@ -266,7 +277,7 @@ async function challengeProgress(runner, postId, challenge) {
   if (!challenge) return null;
   const { rows } = await runner.query(
     `SELECT COALESCE(SUM(price_efy), 0) AS total FROM live_gifts
-     WHERE post_id = $1::uuid AND created_at >= $2`,
+     WHERE post_id = $1::uuid AND created_at >= $2 AND COALESCE(currency, 'efy') = 'efy'`,
     [postId, challenge.started_at],
   );
   return Number(rows[0].total);
@@ -307,8 +318,10 @@ function giftEvent(row) {
     giftCode: row.gift_code,
     giftName: row.gift_name,
     emoji: row.emoji,
+    animation: row.animation || 'sparkle',
     quantity: row.quantity,
     priceEfy: Number(row.price_efy),
+    currency: row.currency === 'diamond' ? 'diamond' : 'efy',
     createdAt: row.created_at,
     sender: {
       id: row.sender_id,
@@ -342,23 +355,55 @@ const MESSAGE_SELECT = `
   FROM live_messages m JOIN users u ON u.id = m.user_id`;
 
 router.get(
+  '/live/wallpapers',
+  h(async (_req, res) => {
+    const { rows } = await query(
+      `SELECT key, label, emoji, image_url FROM live_wallpapers
+       WHERE active = TRUE ORDER BY sort_order ASC, label ASC`,
+    );
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({
+      wallpapers: rows.map((row) => ({
+        key: row.key,
+        label: row.label,
+        emoji: row.emoji,
+        imageUrl: row.image_url || '',
+      })),
+    });
+  }),
+);
+
+router.get(
   '/live/gifts',
   requireVerified,
   h(async (req, res) => {
     const { rows } = await query(
-      'SELECT id, code, name, emoji, price_efy, tier FROM gifts WHERE active = TRUE ORDER BY sort_order ASC',
+      'SELECT id, code, name, emoji, price_efy, tier, animation, currency FROM gifts WHERE active = TRUE ORDER BY sort_order ASC',
     );
     const wallet = await getWallet(null, req.user.id);
+    const settings = await getPlatformSettings();
+    const diamondsOk = (settings.diamond_enabled ?? true) !== false && (settings.diamond_gifting_enabled ?? true) !== false;
+    const sentBefore = await query(
+      "SELECT 1 FROM live_gifts WHERE sender_id = $1::uuid AND COALESCE(currency, 'efy') = 'efy' LIMIT 1",
+      [req.user.id],
+    );
     res.json({
-      items: rows.map((row) => ({
+      items: rows.filter((row) => diamondsOk || row.currency !== 'diamond').map((row) => ({
         id: row.id,
         code: row.code,
         name: row.name,
         emoji: row.emoji,
         priceEfy: Number(row.price_efy),
+        currency: row.currency === 'diamond' ? 'diamond' : 'efy',
         tier: row.tier,
+        animation: row.animation || 'sparkle',
       })),
       balance: wallet?.balance ?? '0',
+      diamondBalance: wallet?.balance_diamond ?? '0',
+      diamondEnabled: (settings.diamond_enabled ?? true) !== false,
+      diamondGiftingEnabled: (settings.diamond_gifting_enabled ?? true) !== false,
+      hasSentGift: Boolean(sentBefore.rows[0]),
+      firstGiftBonusEfy: FIRST_GIFT_BONUS_EFY,
     });
   }),
 );
@@ -428,6 +473,7 @@ router.get(
       streaming: isLiveStreaming(post.id),
       viewers,
       balance: wallet?.balance ?? '0',
+      diamondBalance: wallet?.balance_diamond ?? '0',
       gifts: snapshot.gifts,
       totals: snapshot.totals,
       topSupporters: snapshot.topSupporters,
@@ -474,7 +520,7 @@ router.post(
       const side = activeRace && body.side === 'opponent' ? 'opponent' : 'host';
       const recipientId = activeRace && side === 'opponent' ? activeRace.opponent_id : post.user_id;
       if (recipientId === req.user.id) {
-        return { error: new ApiError(400, 'CANNOT_GIFT_SELF', 'Apni hi side ko gift nahi bhej sakte.') };
+        return { error: new ApiError(400, 'CANNOT_GIFT_SELF', 'You cannot send a gift to your own side.') };
       }
       if (activeRace && side === 'opponent') {
         const { rows: cohostRows } = await client.query(
@@ -482,7 +528,7 @@ router.post(
           [post.id, recipientId],
         );
         if (!cohostRows[0]) {
-          return { error: new ApiError(409, 'RACE_OPPONENT_LEFT', 'Co-host ab live me nahi hai — dusri side chunein.') };
+          return { error: new ApiError(409, 'RACE_OPPONENT_LEFT', 'The co-host has left this live — pick the other side.') };
         }
       }
       const { rows: giftRows } = await client.query(
@@ -491,8 +537,104 @@ router.post(
       );
       const gift = giftRows[0];
       if (!gift) return { error: new ApiError(404, 'GIFT_NOT_FOUND', 'This gift is no longer available.') };
+      const { rows: priorGiftRows } = await client.query(
+        "SELECT 1 FROM live_gifts WHERE sender_id = $1::uuid AND COALESCE(currency, 'efy') = 'efy' LIMIT 1",
+        [req.user.id],
+      );
+      const isFirstGift = !priorGiftRows[0];
 
       const settings = await getPlatformSettings(client);
+      const giftCurrency = gift.currency === 'diamond' ? 'diamond' : 'efy';
+      if (giftCurrency === 'diamond') {
+        if ((settings.diamond_enabled ?? true) === false || (settings.diamond_gifting_enabled ?? true) === false) {
+          throw new ApiError(403, 'DIAMOND_GIFTS_DISABLED', 'Diamond EFY gifting is currently paused by the Earnify admin.');
+        }
+        if (activeRace) {
+          throw new ApiError(400, 'DIAMOND_GIFT_RACE', 'Diamond gifts are not available during a Gift Race — use golden EFY gifts.');
+        }
+        const total = roundMoney(dec(gift.price_efy).times(body.quantity));
+        const feePercent = dec(settings.platform_fee_percent ?? 0);
+        const fee = roundMoney(total.times(feePercent).div(100));
+        const hostDiamond = roundMoney(total.minus(fee));
+        const sent = await debitWallet(client, {
+          userId: req.user.id,
+          amount: total,
+          fee,
+          type: 'diamond_gift_sent',
+          currency: 'diamond',
+          counterpartyId: recipientId,
+          referenceType: 'live',
+          referenceId: post.id,
+          note: `Sent ${gift.name} × ${body.quantity} Diamond gift in a live`,
+          meta: { gift: gift.code, quantity: body.quantity, currency: 'diamond', hostDiamond: money(hostDiamond) },
+        });
+        const giftId = uuid();
+        if (hostDiamond.gt(0)) {
+          await creditWallet(client, {
+            userId: recipientId,
+            amount: hostDiamond,
+            fee,
+            type: 'diamond_gift_received',
+            currency: 'diamond',
+            counterpartyId: req.user.id,
+            counterpartyLabel: `@${req.user.username}`,
+            referenceType: 'live',
+            referenceId: post.id,
+            note: `Live Diamond gift — ${gift.name} × ${body.quantity} from @${req.user.username}`,
+            meta: { gift: gift.code, quantity: body.quantity, currency: 'diamond', sender: req.user.username },
+          });
+        }
+        await client.query(
+          `INSERT INTO live_gifts
+            (id, post_id, sender_id, host_id, gift_id, gift_code, gift_name, emoji, quantity, price_efy, host_efy, race_id, race_side, agency_commission, currency)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+          [
+            giftId,
+            post.id,
+            req.user.id,
+            recipientId,
+            gift.id,
+            gift.code,
+            gift.name,
+            gift.emoji,
+            body.quantity,
+            money(total),
+            money(hostDiamond),
+            null,
+            null,
+            '0',
+            'diamond',
+          ],
+        );
+        return {
+          ok: true,
+          balance: null,
+          diamondBalance: sent.balance,
+          currency: 'diamond',
+          firstGiftBonus: 0,
+          recipientId,
+          raceId: null,
+          gift: {
+            id: giftId,
+            giftCode: gift.code,
+            giftName: gift.name,
+            emoji: gift.emoji,
+            animation: gift.animation || 'sparkle',
+            quantity: body.quantity,
+            priceEfy: Number(total),
+            currency: 'diamond',
+            sender: {
+              id: req.user.id,
+              username: req.user.username,
+              displayName: req.user.display_name,
+              avatarUrl: req.user.avatar_url,
+              avatarColor: req.user.avatar_color,
+            },
+          },
+          challengeCompleted: false,
+          challenge: null,
+        };
+      }
       const total = roundMoney(dec(gift.price_efy).times(body.quantity));
       const feePercent = dec(settings.platform_fee_percent ?? 0);
       const fee = roundMoney(total.times(feePercent).div(100));
@@ -508,10 +650,13 @@ router.post(
         note: `Sent ${gift.name} × ${body.quantity} in a live`,
         meta: { gift: gift.code, quantity: body.quantity, hostEfy: money(hostEfy), side: activeRace ? side : undefined },
       });
-      if (hostEfy.gt(0)) {
+      const giftId = uuid();
+      const agency = await computeAgencyCommission(client, { hostId: recipientId, hostEfy });
+      const hostNet = agency ? agency.hostNet : hostEfy;
+      if (hostNet.gt(0)) {
         await creditWallet(client, {
           userId: recipientId,
-          amount: hostEfy,
+          amount: hostNet,
           fee,
           type: 'gift_received',
           counterpartyId: req.user.id,
@@ -519,15 +664,51 @@ router.post(
           referenceType: 'live',
           referenceId: post.id,
           note: `Live gift — ${gift.name} × ${body.quantity} from @${req.user.username}`,
-          meta: { gift: gift.code, quantity: body.quantity, sender: req.user.username, side: activeRace ? side : undefined },
+          meta: {
+            gift: gift.code,
+            quantity: body.quantity,
+            sender: req.user.username,
+            side: activeRace ? side : undefined,
+            agencyCommission: agency ? money(agency.commission) : undefined,
+            agencyRate: agency ? agency.rate : undefined,
+          },
+        });
+      }
+      if (agency) {
+        await creditWallet(client, {
+          userId: agency.ownerId,
+          amount: agency.commission,
+          type: 'agency_commission',
+          counterpartyId: recipientId,
+          counterpartyLabel: `@${agency.hostUsername}`,
+          referenceType: 'live',
+          referenceId: post.id,
+          note: `Agency commission ${agency.rate}% — ${gift.name} × ${body.quantity} from @${agency.hostUsername}`,
+          meta: {
+            source: 'live_gift',
+            gift: gift.code,
+            quantity: body.quantity,
+            hostEfy: money(hostEfy),
+            rate: agency.rate,
+          },
+        });
+        await recordAgencyCommission(client, {
+          agencyId: agency.agencyId,
+          ownerId: agency.ownerId,
+          hostId: recipientId,
+          sourceType: 'live_gift',
+          sourceId: giftId,
+          postId: post.id,
+          hostEfy,
+          rate: agency.rate,
+          amount: agency.commission,
         });
       }
 
-      const giftId = uuid();
       await client.query(
         `INSERT INTO live_gifts
-          (id, post_id, sender_id, host_id, gift_id, gift_code, gift_name, emoji, quantity, price_efy, host_efy, race_id, race_side)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+          (id, post_id, sender_id, host_id, gift_id, gift_code, gift_name, emoji, quantity, price_efy, host_efy, race_id, race_side, agency_commission, currency)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [
           giftId,
           post.id,
@@ -542,8 +723,26 @@ router.post(
           money(hostEfy),
           activeRace ? activeRace.id : null,
           activeRace ? side : null,
+          agency ? money(agency.commission) : '0',
+          'efy',
         ],
       );
+
+      let firstGiftBonus = 0;
+      let balance = sent.balance;
+      if (isFirstGift) {
+        const bonus = await creditWallet(client, {
+          userId: req.user.id,
+          amount: FIRST_GIFT_BONUS_EFY,
+          type: 'first_gift_bonus',
+          referenceType: 'live',
+          referenceId: post.id,
+          note: 'First gift bonus',
+          meta: { gift: gift.code, quantity: body.quantity },
+        });
+        firstGiftBonus = FIRST_GIFT_BONUS_EFY;
+        balance = bonus.balance;
+      }
 
       const { rows: challengeRows } = await client.query(
         `SELECT * FROM live_challenges
@@ -567,7 +766,8 @@ router.post(
 
       return {
         ok: true,
-        balance: sent.balance,
+        balance,
+        firstGiftBonus,
         recipientId,
         raceId: activeRace ? activeRace.id : null,
         gift: {
@@ -575,8 +775,10 @@ router.post(
           giftCode: gift.code,
           giftName: gift.name,
           emoji: gift.emoji,
+          animation: gift.animation || 'sparkle',
           quantity: body.quantity,
           priceEfy: Number(total),
+          currency: 'efy',
           sender: {
             id: req.user.id,
             username: req.user.username,
@@ -604,7 +806,7 @@ router.post(
       queuePush(outcome.recipientId, {
         type: 'live_gift',
         title: `${gift.emoji || '🎁'} ${gift.giftName} × ${gift.quantity}`.trim(),
-        body: `@${req.user.username} ne live me gift bheja`,
+        body: `@${req.user.username} sent a gift in your live`,
         url: `/live/${req.params.id}`,
       });
     }
@@ -688,7 +890,7 @@ router.post(
       if (!post) return { error: new ApiError(404, 'LIVE_NOT_FOUND', 'This live room does not exist.') };
       if (post.live_ended_at) return { error: new ApiError(409, 'LIVE_ENDED', 'This live has ended.') };
       if (post.user_id === req.user.id) {
-        return { error: new ApiError(400, 'CANNOT_SUPER_SELF', 'Apni hi live me Super Chat nahi bhej sakte.') };
+        return { error: new ApiError(400, 'CANNOT_SUPER_SELF', 'You cannot send a Super Chat to your own live.') };
       }
 
       const amount = roundMoney(dec(body.amount));
@@ -707,10 +909,13 @@ router.post(
         note: `Super Chat ${money(amount)} EFY in a live`,
         meta: { kind: 'super_chat', hostEfy: money(hostEfy) },
       });
-      if (hostEfy.gt(0)) {
+      const id = uuid();
+      const agency = await computeAgencyCommission(client, { hostId: post.user_id, hostEfy });
+      const hostNet = agency ? agency.hostNet : hostEfy;
+      if (hostNet.gt(0)) {
         await creditWallet(client, {
           userId: post.user_id,
-          amount: hostEfy,
+          amount: hostNet,
           fee,
           type: 'super_chat_received',
           counterpartyId: req.user.id,
@@ -718,11 +923,39 @@ router.post(
           referenceType: 'live',
           referenceId: post.id,
           note: `Super Chat from @${req.user.username}`,
-          meta: { kind: 'super_chat', sender: req.user.username },
+          meta: {
+            kind: 'super_chat',
+            sender: req.user.username,
+            agencyCommission: agency ? money(agency.commission) : undefined,
+            agencyRate: agency ? agency.rate : undefined,
+          },
+        });
+      }
+      if (agency) {
+        await creditWallet(client, {
+          userId: agency.ownerId,
+          amount: agency.commission,
+          type: 'agency_commission',
+          counterpartyId: post.user_id,
+          counterpartyLabel: `@${agency.hostUsername}`,
+          referenceType: 'live',
+          referenceId: post.id,
+          note: `Agency commission ${agency.rate}% — Super Chat from @${agency.hostUsername}`,
+          meta: { source: 'super_chat', hostEfy: money(hostEfy), rate: agency.rate },
+        });
+        await recordAgencyCommission(client, {
+          agencyId: agency.agencyId,
+          ownerId: agency.ownerId,
+          hostId: post.user_id,
+          sourceType: 'super_chat',
+          sourceId: id,
+          postId: post.id,
+          hostEfy,
+          rate: agency.rate,
+          amount: agency.commission,
         });
       }
 
-      const id = uuid();
       await client.query(
         `INSERT INTO live_messages (id, post_id, user_id, body, kind, amount_efy)
          VALUES ($1,$2,$3,$4,'super',$5)`,
@@ -838,7 +1071,7 @@ router.post(
       .parse(req.body || {});
     const post = await loadLive(req.params.id);
     if (post.user_id !== req.user.id) {
-      throw new ApiError(403, 'HOST_ONLY', 'Sirf host gift race start kar sakta hai.');
+      throw new ApiError(403, 'HOST_ONLY', 'Only the host can start a gift race.');
     }
     if (post.live_ended_at) throw new ApiError(409, 'LIVE_ENDED', 'This live has ended.');
     const { rows: cohostRows } = await query(
@@ -846,12 +1079,12 @@ router.post(
       [post.id],
     );
     if (!cohostRows.length) {
-      throw new ApiError(400, 'RACE_NEEDS_COHOST', 'Gift race ke liye pehle kisi dost ko co-host join karayein.');
+      throw new ApiError(400, 'RACE_NEEDS_COHOST', 'A co-host must join before starting a gift race.');
     }
     let opponentId = cohostRows[0].user_id;
     if (body.opponentId) {
       if (!cohostRows.some((row) => row.user_id === body.opponentId)) {
-        throw new ApiError(400, 'RACE_OPPONENT_NOT_COHOST', 'Race sirf active co-host ke sath ho sakti hai.');
+        throw new ApiError(400, 'RACE_OPPONENT_NOT_COHOST', 'A race can only run against an active co-host.');
       }
       opponentId = body.opponentId;
     }
@@ -883,7 +1116,7 @@ router.post(
         [post.id, req.user.id],
       );
       const race = rows[0];
-      if (!race) return { error: new ApiError(404, 'RACE_NOT_FOUND', 'Koi pending race invite nahi hai.') };
+      if (!race) return { error: new ApiError(404, 'RACE_NOT_FOUND', 'No pending race invite.') };
       const { rows: updated } = await client.query(
         `UPDATE live_races
          SET status = 'active', started_at = now(), ends_at = now() + make_interval(secs => duration_seconds)
@@ -912,7 +1145,7 @@ router.post(
        RETURNING id`,
       [req.params.id, req.user.id],
     );
-    if (!rows[0]) throw new ApiError(404, 'RACE_NOT_FOUND', 'Koi pending race invite nahi hai.');
+    if (!rows[0]) throw new ApiError(404, 'RACE_NOT_FOUND', 'No pending race invite.');
     const race = await buildRaceView(req.params.id);
     invalidateLiveState(req.params.id);
     broadcastRoomEvent(req.params.id, { type: 'race', race });
@@ -927,7 +1160,7 @@ router.delete(
     if (!isUuid(req.params.id)) throw new ApiError(404, 'LIVE_NOT_FOUND', 'This live room does not exist.');
     const post = await loadLive(req.params.id);
     if (post.user_id !== req.user.id) {
-      throw new ApiError(403, 'HOST_ONLY', 'Sirf host race ko rok sakta hai.');
+      throw new ApiError(403, 'HOST_ONLY', 'Only the host can stop the race.');
     }
     const { rows: active } = await query(
       "SELECT id FROM live_races WHERE post_id = $1::uuid AND status = 'active'",
@@ -952,7 +1185,7 @@ router.patch(
     if (!isUuid(req.params.id)) throw new ApiError(404, 'LIVE_NOT_FOUND', 'This live room does not exist.');
     const body = z.object({ filter: z.string().trim().regex(LENS_KEY_RE) }).parse(req.body);
     if (!(await isKnownLensKey(body.filter))) {
-      throw new ApiError(400, 'UNKNOWN_LENS', 'Ye lens maujood nahi hai.');
+      throw new ApiError(400, 'UNKNOWN_LENS', 'This lens does not exist.');
     }
     const { rows } = await query(
       `UPDATE posts SET live_filter = $2 WHERE id = $1::uuid AND type = 'live' AND user_id = $3
@@ -975,7 +1208,7 @@ router.post(
       if (accessMode(liveSettings.live_access_mode) === 'stop') {
         throw new ApiError(403, 'LIVE_PAUSED', 'Live is temporarily paused by the Earnify admin team.');
       }
-      throw new ApiError(403, 'LIVE_REQUIRES_VERIFICATION', 'Go Live sirf verified (monetized) creators ke liye hai.');
+      throw new ApiError(403, 'LIVE_REQUIRES_VERIFICATION', 'Go Live is only available to verified (monetized) creators.');
     }
     const caption = String(req.body?.caption || '').trim().slice(0, 300) || 'Live now on Earnify 🔴';
     const aspect = ['9:16', '1:1', '16:9'].includes(req.body?.aspect) ? req.body.aspect : '9:16';
@@ -1016,8 +1249,8 @@ router.post(
       if (followerIds.length) {
         queuePush(followerIds, {
           type: 'live_start',
-          title: `🔴 ${req.user.display_name || req.user.username} live hai`,
-          body: caption || 'Live join karo abhi!',
+          title: `🔴 ${req.user.display_name || req.user.username} is live`,
+          body: caption || 'Join the live now!',
           url: `/live/${postId}`,
         });
       }
@@ -1194,7 +1427,7 @@ async function raceScores(runner, raceId) {
   const { rows } = await runner.query(
     `SELECT race_side, COALESCE(SUM(price_efy), 0) AS gross, COALESCE(SUM(host_efy), 0) AS net,
             COUNT(*)::int AS c
-     FROM live_gifts WHERE race_id = $1::uuid GROUP BY race_side`,
+     FROM live_gifts WHERE race_id = $1::uuid AND COALESCE(currency, 'efy') = 'efy' GROUP BY race_side`,
     [raceId],
   );
   const out = { host: { gross: 0, net: 0, count: 0 }, opponent: { gross: 0, net: 0, count: 0 } };
@@ -1495,7 +1728,7 @@ router.post(
     const post = await loadLive(req.params.id);
     if (post.user_id !== req.user.id) throw new ApiError(403, 'HOST_ONLY', 'Only the host can invite co-hosts.');
     if (post.live_ended_at) throw new ApiError(409, 'LIVE_ENDED', 'This live has ended.');
-    if (body.userId === req.user.id) throw new ApiError(400, 'CANNOT_INVITE_SELF', 'Aap khud ko invite nahi kar sakte.');
+    if (body.userId === req.user.id) throw new ApiError(400, 'CANNOT_INVITE_SELF', 'You cannot invite yourself.');
     const { rows: userRows } = await query(
       `SELECT id, username, display_name, avatar_url, avatar_color, monetization_verified, role, status
        FROM users WHERE id = $1::uuid`,
@@ -1510,13 +1743,13 @@ router.post(
       if (accessMode(liveSettings.live_access_mode) === 'stop') {
         throw new ApiError(400, 'LIVE_PAUSED', 'Live is temporarily paused by the Earnify admin team.');
       }
-      throw new ApiError(400, 'INVITEE_NOT_VERIFIED', 'Sirf verified creators ko collab invite bhej sakte hain.');
+      throw new ApiError(400, 'INVITEE_NOT_VERIFIED', 'Collab invites can only be sent to verified creators.');
     }
     const { rows: cohost } = await query(
       'SELECT 1 FROM live_cohosts WHERE post_id = $1::uuid AND user_id = $2::uuid',
       [post.id, invitee.id],
     );
-    if (cohost[0]) throw new ApiError(409, 'ALREADY_COHOST', 'Yeh member pehle se co-host hai.');
+    if (cohost[0]) throw new ApiError(409, 'ALREADY_COHOST', 'This member is already a co-host.');
     const { rows } = await query(
       `INSERT INTO live_invites (id, post_id, host_id, invitee_id, status, created_at)
        VALUES ($1, $2::uuid, $3::uuid, $4::uuid, 'pending', now())
@@ -1550,10 +1783,10 @@ router.post(
       [req.params.id, req.user.id],
     );
     const invite = rows[0];
-    if (!invite) throw new ApiError(404, 'INVITE_NOT_FOUND', 'Yeh invite ab available nahi hai.');
+    if (!invite) throw new ApiError(404, 'INVITE_NOT_FOUND', 'This invite is no longer available.');
     if (invite.live_ended_at || invite.post_status !== 'published') {
       await query("UPDATE live_invites SET status = 'cancelled' WHERE id = $1", [invite.id]);
-      throw new ApiError(409, 'LIVE_ENDED', 'Host ki live already end ho chuki hai.');
+      throw new ApiError(409, 'LIVE_ENDED', 'The host\'s live has already ended.');
     }
     if (body.action === 'decline') {
       await query(
@@ -1567,7 +1800,7 @@ router.post(
       if (accessMode(liveSettings.live_access_mode) === 'stop') {
         throw new ApiError(403, 'LIVE_PAUSED', 'Live is temporarily paused by the Earnify admin team.');
       }
-      throw new ApiError(403, 'INVITE_REQUIRES_VERIFICATION', 'Live join sirf verified (monetized) creators ke liye hai.');
+      throw new ApiError(403, 'INVITE_REQUIRES_VERIFICATION', 'Joining a live is only available to verified (monetized) creators.');
     }
     await query(
       "UPDATE live_invites SET status = 'accepted', responded_at = now() WHERE id = $1",
@@ -1606,14 +1839,14 @@ router.post(
   upload.single('video'),
   h(async (req, res) => {
     if (!isUuid(req.params.id)) throw new ApiError(404, 'LIVE_NOT_FOUND', 'This live room does not exist.');
-    if (!req.file) throw new ApiError(400, 'VIDEO_REQUIRED', 'Camera clip record karke upload karein.');
+    if (!req.file) throw new ApiError(400, 'VIDEO_REQUIRED', 'Record a camera clip and upload it.');
     const post = await loadLive(req.params.id);
     if (post.live_ended_at) throw new ApiError(409, 'LIVE_ENDED', 'This live has ended.');
     const { rows } = await query(
       'SELECT 1 FROM live_cohosts WHERE post_id = $1::uuid AND user_id = $2::uuid',
       [post.id, req.user.id],
     );
-    if (!rows[0]) throw new ApiError(403, 'NOT_COHOST', 'Aap is live ke co-host nahi hain.');
+    if (!rows[0]) throw new ApiError(403, 'NOT_COHOST', 'You are not a co-host of this live.');
     const videoUrl = `/uploads/${req.file.filename}`;
     await query(
       'UPDATE live_cohosts SET video_url = $3 WHERE post_id = $1::uuid AND user_id = $2::uuid',
@@ -1632,7 +1865,7 @@ router.delete(
       'DELETE FROM live_cohosts WHERE post_id = $1::uuid AND user_id = $2::uuid',
       [req.params.id, req.user.id],
     );
-    if (!rowCount) throw new ApiError(404, 'NOT_COHOST', 'Aap is live ke co-host nahi hain.');
+    if (!rowCount) throw new ApiError(404, 'NOT_COHOST', 'You are not a co-host of this live.');
     await query(
       `UPDATE live_invites SET status = 'cancelled'
        WHERE post_id = $1::uuid AND invitee_id = $2::uuid AND status = 'accepted'`,
@@ -1722,7 +1955,7 @@ router.post(
       );
       allowed = Boolean(rows[0]);
     }
-    if (!allowed) throw new ApiError(403, 'NOT_BROADCASTER', 'Aap is live ke host ya co-host nahi hain.');
+    if (!allowed) throw new ApiError(403, 'NOT_BROADCASTER', 'You are not the host or co-host of this live.');
     const settings = await getPlatformSettings();
     if (!settings.adult_detection_enabled || body.score < LIVE_NSFW_BLOCK_SCORE) {
       return res.json({ ok: true, recorded: false });

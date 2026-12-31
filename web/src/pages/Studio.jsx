@@ -67,8 +67,8 @@ export function Studio() {
   const uploadRemaining = uploadUnlimited ? 9999 : Math.max(0, dailyUpload.limit - dailyUpload.used);
   const uploadLocked = uploadStopped || (!uploadUnlimited && uploadRemaining <= 0);
   const uploadLockedMessage = uploadStopped
-    ? 'Reels aur photo uploads admin ne temporarily pause kiye hain.'
-    : `Aaj ke ${dailyUpload.limit} uploads poore ho gaye. Kal dobara try karein.`;
+    ? 'Reels and photo uploads are temporarily paused by the admin.'
+    : `Today's ${dailyUpload.limit} uploads are used up. Try again tomorrow.`;
   const imageItems = imageGroups[activeGroup] || [];
 
   useEffect(() => { imageGroupsRef.current = imageGroups; }, [imageGroups]);
@@ -177,7 +177,7 @@ export function Studio() {
     }
     setVideoItems((current) => {
       current.forEach((item) => URL.revokeObjectURL(item.preview));
-      if (list.length > 1) toast('Ek waqt me sirf 1 reel upload ho sakta hai — pehla video select kiya gaya.', 'info');
+      if (list.length > 1) toast('Only 1 reel can be uploaded at a time — the first video was selected.', 'info');
       return [{ file: list[0], preview: URL.createObjectURL(list[0]) }];
     });
   };
@@ -221,11 +221,11 @@ export function Studio() {
       return;
     }
     if (imageGroups.length >= limit) {
-      toast(`Ek waqt me max ${limit} post${limit > 1 ? 's' : ''} upload ho sakte hain.`, 'error');
+      toast(`You can upload at most ${limit} post${limit > 1 ? 's' : ''} at a time.`, 'error');
       return;
     }
     if (!imageItems.length) {
-      toast('Pehle is post me photo add karo.', 'error');
+      toast('Add a photo to this post first.', 'error');
       return;
     }
     setImageGroups((groups) => [...groups, []]);
@@ -367,7 +367,7 @@ export function Studio() {
         setCreatedPost(published[0]);
         setCreatedCount(published.length);
         refreshMe();
-        toast(`${published.length} publish ho gaye, phir error aya: ${error.message}`, 'error');
+        toast(`${published.length} published, then an error occurred: ${error.message}`, 'error');
       } else {
         toast(error.message, 'error');
       }
@@ -384,7 +384,7 @@ export function Studio() {
       <PageHead
         eyebrow={<span className="eyebrow"><Sparkles size={12} /> Creator Studio</span>}
         title="Create &amp; publish"
-        sub="Publish a reel or share a photo post. Daily upload limits apply. Live stream ke liye + button me Live option use karein."
+        sub="Publish a reel or share a photo post. Daily upload limits apply. To go live, use the Live option in the + button."
         actions={
           <>
             <Link to={`/u/${user?.username || ''}`} className="btn btn-ghost btn-sm">View public profile</Link>
@@ -444,8 +444,8 @@ export function Studio() {
                   <Lock size={13} />
                   <span style={{ flex: 1, minWidth: 200 }}>
                     {uploadStopped
-                      ? 'Reels aur photo uploads admin ne temporarily pause kiye hain.'
-                      : `Aaj ke ${dailyUpload.limit} uploads poore ho gaye. Reel aur Post kal dobara khulenge.`}
+                      ? 'Reels and photo uploads are temporarily paused by the admin.'
+                      : `Today's ${dailyUpload.limit} uploads are used up. Reels and Posts reopen tomorrow.`}
                   </span>
                 </div>
               ) : (
@@ -554,7 +554,7 @@ export function Studio() {
                       </button>
                     )}
                     <span className="fs-9 muted">
-                      {videoItems.length}/1 video selected. Replace karne ke liye remove karein aur naya choose karein.
+                      {videoItems.length}/1 video selected. To replace it, remove it and choose a new one.
                     </span>
                   </div>
                 ) : (

@@ -97,7 +97,7 @@ export async function initNativePush({ onToken, onNotification, onAction } = {})
       await PushNotifications.createChannel({
         id: PUSH_CHANNEL_ID,
         name: 'Earnify Notifications',
-        description: 'Messages, gifts, live aur wallet updates',
+        description: 'Messages, gifts, live and wallet updates',
         importance: 5,
         visibility: 1,
         vibration: true,

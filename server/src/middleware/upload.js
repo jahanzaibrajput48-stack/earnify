@@ -3,8 +3,9 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
-import { UPLOAD_DIR } from '../config.js';
+import { config, UPLOAD_DIR } from '../config.js';
 import { accessMode, getPlatformSettings } from '../services/economy.js';
+import { cloudStorageEnabled, persistUploadedFiles } from '../services/storage.js';
 import { ApiError, isAdminRole } from '../utils.js';
 
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/heic', 'image/heif']);
@@ -98,6 +99,12 @@ const rawUpload = multer({
   limits: { fileSize: 120 * 1024 * 1024, files: 17 },
 });
 
+const rawStoryUpload = multer({
+  storage,
+  fileFilter,
+  limits: { fileSize: 60 * 1024 * 1024, files: 1 },
+});
+
 const rawImageUpload = multer({
   storage,
   fileFilter: imageFilter,
@@ -154,6 +161,10 @@ async function cleanup(files) {
 async function verifyRequestFiles(req) {
   const files = collectFiles(req);
   if (!files.length) return;
+  if (cloudStorageEnabled() && files.some((file) => Number(file.size || 0) > config.storage.maxFileMb * 1024 * 1024)) {
+    await cleanup(files);
+    throw new ApiError(413, 'FILE_TOO_LARGE', `Cloud storage allows up to ${config.storage.maxFileMb} MB per file.`);
+  }
   const userId = req.user?.id;
   if (!userId) {
     await cleanup(files);
@@ -229,6 +240,13 @@ function secure(instance) {
         if (err) return next(err);
         try {
           await verifyRequestFiles(req);
+          const files = collectFiles(req);
+          try {
+            await persistUploadedFiles(files);
+          } catch {
+            await cleanup(files);
+            throw new ApiError(502, 'UPLOAD_FAILED', 'Cloud storage upload failed. Try again.');
+          }
           next();
         } catch (error) {
           next(error);
@@ -247,3 +265,4 @@ function secure(instance) {
 
 export const upload = secure(rawUpload);
 export const uploadImage = secure(rawImageUpload);
+export const uploadStory = secure(rawStoryUpload);

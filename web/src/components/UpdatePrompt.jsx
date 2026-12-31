@@ -141,16 +141,16 @@ export function UpdatePrompt() {
       });
       if (result?.status === 'permission_required') {
         setPhase('permission');
-        setMessage('Settings me "Install unknown apps" allow karke wapas aayein, phir Download & Install dabayein.');
+        setMessage('Allow "Install unknown apps" in Settings, come back, then tap Download & Install.');
       } else if (result?.status === 'started') {
         setPhase('installing');
-        setMessage('Installer khul raha hai — Install dabayein aur update complete karein.');
+        setMessage('Opening the installer — tap Install to finish the update.');
       } else {
         setPhase('idle');
       }
     } catch (error) {
       setPhase('error');
-      setErrorText(error?.message || 'Download fail ho gaya. Internet check karke dobara try karein.');
+      setErrorText(error?.message || 'Download failed. Check your internet and try again.');
     }
   }, [latest, phase]);
 
@@ -158,7 +158,7 @@ export function UpdatePrompt() {
     try {
       await openUnknownSourcesSettings();
     } catch {
-      setErrorText('Settings khul nahi sake. Phone settings me "Install unknown apps" se Earnify ko allow karein.');
+      setErrorText('Could not open Settings. In phone Settings, allow Earnify under "Install unknown apps".');
     }
   }, []);
 
@@ -173,9 +173,9 @@ export function UpdatePrompt() {
           <div className="native-update-icon" aria-hidden="true">
             <ArrowDownToLine size={22} />
           </div>
-          <h2 id="native-update-title">Naya app update available</h2>
+          <h2 id="native-update-title">New app update available</h2>
           <p className="native-update-version">
-            {versionLabel} aa gaya hai{installed.version ? ` (aapke paas v${installed.version} hai)` : ''}. Naya version download karke install karein.
+            {versionLabel} is here{installed.version ? ` (you have v${installed.version})` : ''}. Download and install the new version.
           </p>
           {latest.notes ? <p className="native-update-notes">{latest.notes}</p> : null}
           <p className="native-update-safe">
@@ -186,7 +186,7 @@ export function UpdatePrompt() {
               <div className="native-update-progress-bar">
                 <span style={{ width: `${percent}%` }} />
               </div>
-              <span className="native-update-progress-text">{percent}% download ho gaya…</span>
+              <span className="native-update-progress-text">{percent}% downloaded…</span>
             </div>
           ) : null}
           {message ? <p className="native-update-msg">{message}</p> : null}
@@ -194,7 +194,7 @@ export function UpdatePrompt() {
           <div className="native-update-actions">
             {phase === 'permission' ? (
               <button type="button" className="btn btn-outline" onClick={openSettings}>
-                Settings kholo
+                Open Settings
               </button>
             ) : null}
             <button
@@ -206,16 +206,16 @@ export function UpdatePrompt() {
               {downloading
                 ? `Downloading ${percent}%`
                 : installing
-                  ? 'Installer khul raha hai…'
+                  ? 'Opening installer…'
                   : phase === 'error'
-                    ? 'Dobara try karein'
+                    ? 'Try again'
                     : phase === 'permission'
                       ? 'Download & Install'
                       : 'Download & Install'}
             </button>
             {!latest.mandatory && !downloading && !installing ? (
               <button type="button" className="btn btn-ghost" onClick={dismissNative}>
-                Baad me
+                Later
               </button>
             ) : null}
           </div>
@@ -234,8 +234,8 @@ export function UpdatePrompt() {
   return (
     <div className="update-bar" role="status">
       <span className="update-bar-text">
-        <strong>Naya update available hai</strong>
-        <span>Naya version load karne ke liye update download karo.</span>
+        <strong>New update available</strong>
+        <span>Download the update to load the new version.</span>
       </span>
       <button type="button" className="btn btn-primary btn-sm" onClick={apply} disabled={busy}>
         {busy ? 'Downloading…' : <><ArrowDownToLine size={13} /> Download</>}

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
+import { useBackHandler } from '../lib/backNav.js';
 
 const OPTIONS = [
   { type: 'reel', label: 'Reel', note: '9:16 video', icon: Clapperboard },
@@ -16,6 +17,7 @@ const OPTIONS = [
 export function CreateMenu() {
   const [open, setOpen] = useState(false);
   const [quota, setQuota] = useState(null);
+  useBackHandler(() => setOpen(false), open);
   const navigate = useNavigate();
   const { user, toast, platform, isAdmin } = useApp();
   const quotaSource = quota || platform || {};
@@ -56,18 +58,18 @@ export function CreateMenu() {
     if (type === 'live' && !canGoLive) {
       toast(
         liveMode === 'stop'
-          ? 'Live admin ne temporarily pause kiya hai.'
-          : 'Go Live sirf verified (monetized) creators ke liye hai.',
+          ? 'Live is paused by the admin right now.'
+          : 'Go Live is only available for verified (monetized) creators.',
         'error',
       );
       return;
     }
     if (type !== 'live' && uploadLocked) {
-      const liveNote = canGoLive ? ' Live abhi bhi available hai.' : '';
+      const liveNote = canGoLive ? ' Live is still available.' : '';
       toast(
         uploadMode === 'stop'
-          ? `Uploads admin ne temporarily pause kiye hain.${liveNote}`
-          : `Aaj ke uploads poore ho gaye.${liveNote}`,
+          ? `Uploads are paused by the admin right now.${liveNote}`
+          : `Today’s uploads are finished.${liveNote}`,
         'error',
       );
       return;

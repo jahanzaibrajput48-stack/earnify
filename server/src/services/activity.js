@@ -273,6 +273,21 @@ export async function claimDailyBonus(userId) {
         `Complete today's tasks first: ${pending.join(', ')}.`,
       );
     }
+    if (taskStatus.adRequired) {
+      const { rows: adRows } = await client.query(
+        `SELECT 1 FROM ad_engagements
+         WHERE user_id = $1 AND status = 'completed' AND completed_at >= CURRENT_DATE
+         LIMIT 1`,
+        [userId],
+      );
+      if (!adRows[0]) {
+        throw new ApiError(
+          409,
+          'STREAK_AD_REQUIRED',
+          'Watch 1 rewarded ad first to claim today’s streak bonus.',
+        );
+      }
+    }
 
     let streakDay;
     if (!last) streakDay = Math.max(1, Number(user.streak_days) + 1);

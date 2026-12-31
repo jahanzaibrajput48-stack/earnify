@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query } from '../db.js';
 import { requireVerified } from '../middleware/auth.js';
-import { uploadImage } from '../middleware/upload.js';
+import { uploadStory } from '../middleware/upload.js';
 import { ApiError, h, uuid } from '../utils.js';
 
 const router = Router();
@@ -11,6 +11,7 @@ function mapStory(row) {
   return {
     id: row.id,
     mediaUrl: row.media_url,
+    mediaKind: row.media_kind === 'video' ? 'video' : 'image',
     caption: row.caption,
     createdAt: row.created_at,
     expiresAt: row.expires_at,
@@ -162,16 +163,17 @@ router.get(
 router.post(
   '/stories',
   requireVerified,
-  uploadImage.single('image'),
+  uploadStory.single('image'),
   h(async (req, res) => {
-    if (!req.file) throw new ApiError(400, 'IMAGE_REQUIRED', 'Add a photo for your story.');
+    if (!req.file) throw new ApiError(400, 'MEDIA_REQUIRED', 'Add a photo or video for your story.');
     const caption = String(req.body.caption || '').trim().slice(0, 120);
+    const mediaKind = String(req.file.mimetype || '').startsWith('video/') ? 'video' : 'image';
     const id = uuid();
     const { rows } = await query(
-      `INSERT INTO stories (id, user_id, media_url, caption)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO stories (id, user_id, media_url, caption, media_kind)
+       VALUES ($1, $2, $3, $4, $5)
        RETURNING *`,
-      [id, req.user.id, `/uploads/${req.file.filename}`, caption],
+      [id, req.user.id, `/uploads/${req.file.filename}`, caption, mediaKind],
     );
     res.status(201).json({ story: mapStory(rows[0]) });
   }),

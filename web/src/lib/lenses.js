@@ -7,6 +7,7 @@ export const NO_LENS = {
   description: 'No lens',
   cssFilter: 'none',
   overlays: {},
+  imageUrl: '',
 };
 
 export const FALLBACK_LENSES = [
@@ -80,6 +81,7 @@ export function normalizeLens(raw) {
     })).filter((item) => item.emoji).slice(0, 8);
     if (stickers.length) overlays.stickers = stickers;
   }
+  const imageRaw = String(raw.imageUrl || raw.image_url || '').trim();
   return {
     key,
     label: String(raw.label || key).slice(0, 40),
@@ -87,6 +89,7 @@ export function normalizeLens(raw) {
     description: String(raw.description || '').slice(0, 120),
     cssFilter: String(raw.cssFilter || raw.css_filter || 'none').slice(0, 300) || 'none',
     overlays,
+    imageUrl: /^\/uploads\/[A-Za-z0-9._-]+$/.test(imageRaw) ? imageRaw : '',
   };
 }
 

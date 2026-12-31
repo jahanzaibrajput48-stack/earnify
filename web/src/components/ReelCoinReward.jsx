@@ -5,20 +5,20 @@ import { FeedAdReel } from './FeedAdReel.jsx';
 import { CoinMark } from './Coin.jsx';
 import { cx } from '../lib/format.js';
 
-const CHARGE_MS = 5 * 60 * 1000;
+const DEFAULT_CHARGE_MINUTES = 5;
 const RING_R = 23;
 const RING_C = 2 * Math.PI * RING_R;
 
 const UNAVAILABLE_COPY = {
-  quota_reached: 'Aaj ki rewarded-ad limit poori ho gayi — kal dobara try karo.',
-  no_ads: 'Abhi koi sponsored ad available nahi hai. Thodi der baad try karo.',
-  phase1_off: 'Rewarded ads abhi off hain.',
-  phase2_off: 'Rewarded ads abhi off hain.',
-  reels_ads_off: 'Reels ads abhi off hain.',
-  ad_gap_off: 'Ad gap abhi off hai.',
-  circle_ad_off: 'Circle ad abhi off hai.',
-  timer_ads_off: 'Timer ads abhi off hain.',
-  load_failed: 'Ad load nahi hua — internet check karke dobara tap karo.',
+  quota_reached: 'Today’s rewarded-ad limit is done — try again tomorrow.',
+  no_ads: 'No sponsored ad is available right now. Try again shortly.',
+  phase1_off: 'Rewarded ads are currently off.',
+  phase2_off: 'Rewarded ads are currently off.',
+  reels_ads_off: 'Reels ads are currently off.',
+  ad_gap_off: 'Ad gap is currently off.',
+  circle_ad_off: 'The reward coin ad is currently off.',
+  timer_ads_off: 'Timer ads are currently off.',
+  load_failed: 'Ad could not load — check your connection and tap again.',
 };
 
 function readStamp(key) {
@@ -88,15 +88,17 @@ export function ReelCoinReward() {
 
   if (!user || platform?.circleAdEnabled === false || !(platform?.phase1Enabled && platform?.phase2Enabled)) return null;
 
+  const chargeMinutes = Number(platform?.circleAdCooldownMinutes ?? DEFAULT_CHARGE_MINUTES);
+  const chargeMs = (Number.isFinite(chargeMinutes) && chargeMinutes > 0 ? chargeMinutes : DEFAULT_CHARGE_MINUTES) * 60 * 1000;
   const elapsed = Math.max(0, now - lastAt);
-  const progress = Math.min(1, elapsed / CHARGE_MS);
+  const progress = Math.min(1, elapsed / chargeMs);
   const ready = progress >= 1;
-  const secondsLeft = Math.ceil(Math.max(0, CHARGE_MS - elapsed) / 1000);
+  const secondsLeft = Math.ceil(Math.max(0, chargeMs - elapsed) / 1000);
   const clock = `${Math.floor(secondsLeft / 60)}:${pad(secondsLeft % 60)}`;
 
   const openAd = () => {
     if (!ready) {
-      toast(`Coin charging · ${clock} baaki`, 'info');
+      toast(`Coin charging · ${clock} left`, 'info');
       return;
     }
     setOpen(true);

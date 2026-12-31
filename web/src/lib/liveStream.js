@@ -150,11 +150,11 @@ export function tierLabelForIndex(index) {
 
 export function startHostBroadcast(postId, stream) {
   if (!window.MediaRecorder) {
-    throw new Error('Is browser me live broadcast support nahi hai — Chrome se try karein ya Studio upload use karein.');
+    throw new Error('Live broadcast is not supported in this browser — try Chrome or Edge, or use Studio upload.');
   }
   const mime = pickWebmMime();
   if (!mime) {
-    throw new Error('Is browser (Safari) me live stream support nahi hai — Chrome/Edge se live jayein ya Studio upload use karein.');
+    throw new Error('Live streaming is not supported in this browser (Safari) — go live from Chrome/Edge, or use Studio upload.');
   }
   stopHostBroadcast();
   liveSession.guardStop = startLiveGuard(postId, stream, 'host');
@@ -981,6 +981,7 @@ export function startHostBroadcast(postId, stream) {
     return hostMicOn;
   };
   const swapCamera = async (mode) => {
+    if (liveSession.hostCameraGet && !liveSession.hostCameraGet()) throw new Error('Turn the camera on first.');
     if (typeof liveSession.swapSourceCamera === 'function') {
       const facing = await liveSession.swapSourceCamera(mode);
       if (facing && !closedByUser) {
@@ -998,7 +999,7 @@ export function startHostBroadcast(postId, stream) {
     for (const track of fresh.getAudioTracks()) { try { track.stop(); } catch { /* ignore */ } }
     if (!nextVideo) {
       fresh.getTracks().forEach((track) => { try { track.stop(); } catch { /* ignore */ } });
-      throw new Error('Camera video track nahi mila.');
+      throw new Error('No camera video track found.');
     }
     if (closedByUser) {
       try { nextVideo.stop(); } catch { /* ignore */ }
@@ -1032,7 +1033,7 @@ export function startHostBroadcast(postId, stream) {
         reportHostDiag(postId, 'host-camera-switch-failed', {
           message: String(secondErr?.message || firstErr?.message || secondErr || firstErr || ''),
         });
-        throw new Error('Is device par dusra camera nahi mila.');
+        throw new Error('No second camera found on this device.');
       }
     } finally {
       cameraBusy = false;
@@ -1044,6 +1045,8 @@ export function startHostBroadcast(postId, stream) {
     facing: hostFacing,
     cameraBusy,
     hasVideo: stream.getVideoTracks().length > 0,
+    cameraOn: typeof liveSession.hostCameraGet === 'function' ? Boolean(liveSession.hostCameraGet()) : true,
+    wallpaper: typeof liveSession.hostWallpaperGet === 'function' ? String(liveSession.hostWallpaperGet() || 'midnight') : 'midnight',
   });
   liveSession.teardown = () => {
     liveSession.getHostStats = null;
@@ -1056,6 +1059,10 @@ export function startHostBroadcast(postId, stream) {
     liveSession.applyHostQuality = null;
     liveSession.setHostLens = null;
     liveSession.swapSourceCamera = null;
+    liveSession.setHostCamera = null;
+    liveSession.setHostWallpaper = null;
+    liveSession.hostCameraGet = null;
+    liveSession.hostWallpaperGet = null;
     closedByUser = true;
     window.clearInterval(wsMonitorTimer);
     recorderRestartSeq += 1;
@@ -1106,6 +1113,10 @@ export function stopHostBroadcast() {
   liveSession.applyHostQuality = null;
   liveSession.setHostLens = null;
   liveSession.swapSourceCamera = null;
+  liveSession.setHostCamera = null;
+  liveSession.setHostWallpaper = null;
+  liveSession.hostCameraGet = null;
+  liveSession.hostWallpaperGet = null;
 }
 
 export function livePlaybackSupported() {

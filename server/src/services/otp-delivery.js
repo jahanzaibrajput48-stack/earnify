@@ -154,7 +154,7 @@ export function buildOtpEmail({ code, displayName, purpose = 'default', unsubscr
             <p style="margin:24px 0 0;padding-top:18px;border-top:1px solid #eee6d9;font-size:11px;line-height:1.6;color:#9a8d7c;">
               This is an automated message from Earnify. Please do not reply.<br>
               <a href="https://earnify.dpdns.org" style="color:#b4552f;text-decoration:none;">earnify.dpdns.org</a>
-              ${safeOptOut ? `<br>Marketing emails band karne ke liye <a href="${safeOptOut}" style="color:#b4552f;text-decoration:underline;">unsubscribe karein</a>. Security/OTP emails phir bhi aate rahenge.` : ''}
+              ${safeOptOut ? `<br>To stop marketing emails, <a href="${safeOptOut}" style="color:#b4552f;text-decoration:underline;">unsubscribe here</a>. Security/OTP emails will still be sent.` : ''}
             </p>
           </td>
         </tr>

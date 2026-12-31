@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { BadgeCheck, Eye, Radio } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { BadgeCheck, Building2, Eye, Radio } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useApp } from '../context/AppContext.jsx';
 import { AppDock } from '../components/AppDock.jsx';
@@ -80,7 +80,7 @@ function LiveSlide({ item, onOpen }) {
 }
 
 export function Live() {
-  const { toast } = useApp();
+  const { toast, platform } = useApp();
   const navigate = useNavigate();
   const [tab, setTab] = useState('foryou');
   const [items, setItems] = useState([]);
@@ -108,6 +108,13 @@ export function Live() {
 
   return (
     <div className="reels-page live-hub">
+      {platform?.agencyEnabled !== false && (
+        <Link to="/agency" className="live-agency-btn" aria-label="Open Live Agency">
+          <Building2 size={14} />
+          <span>Agency</span>
+        </Link>
+      )}
+
       <div className="reels-feed">
         {loading ? (
           <section className="reels-slide">

@@ -335,10 +335,10 @@ router.post(
     const amount = body.efyAmount !== undefined ? amountFrom(body.efyAmount) : null;
     const requestAmount = body.requestAmount !== undefined ? amountFrom(body.requestAmount) : null;
     if (amount && requestAmount) {
-      throw new ApiError(400, 'CANNOT_COMBINE', 'Ek message me tip aur payment request dono nahi bhej sakte.');
+      throw new ApiError(400, 'CANNOT_COMBINE', 'You cannot send a tip and a payment request in the same message.');
     }
     if (requestAmount && body.sharedPostId) {
-      throw new ApiError(400, 'CANNOT_COMBINE', 'Payment request ke sath video share nahi kar sakte.');
+      throw new ApiError(400, 'CANNOT_COMBINE', 'You cannot share a video with a payment request.');
     }
     const username = normalizeUsername(body.toUsername);
 
@@ -446,14 +446,14 @@ router.post(
     );
     const [message] = await withReactions(rows, req.user.id);
     const preview = amount
-      ? `Aapko ${money(amount)} EFY tip mili`
+      ? `You received a ${money(amount)} EFY tip`
       : requestAmount
-        ? `Aapko ${money(requestAmount)} EFY ki request aayi`
+        ? `You received a ${money(requestAmount)} EFY request`
         : body.sharedPostId
           ? body.body
-            ? `Video share ki: ${body.body}`
-            : 'Ne aapko video share ki'
-          : body.body || 'Naya message';
+            ? `Shared a video: ${body.body}`
+            : 'Shared a video with you'
+          : body.body || 'New message';
     queuePush(result.partner.id, {
       type: 'message',
       title: `@${req.user.username}`,
@@ -556,12 +556,12 @@ router.patch(
       );
       const message = rows[0];
       if (!message) throw new ApiError(404, 'MESSAGE_NOT_FOUND', 'Message not found.');
-      if (message.deleted_at) throw new ApiError(409, 'MESSAGE_DELETED', 'Deleted message edit nahi ho sakti.');
+      if (message.deleted_at) throw new ApiError(409, 'MESSAGE_DELETED', 'A deleted message cannot be edited.');
       if (message.efy_amount || message.request_amount || message.shared_post_id || message.call_id) {
-        throw new ApiError(400, 'NOT_EDITABLE', 'Sirf text messages edit ho sakte hain.');
+        throw new ApiError(400, 'NOT_EDITABLE', 'Only text messages can be edited.');
       }
       if (Date.now() - new Date(message.created_at).getTime() > 15 * 60 * 1000) {
-        throw new ApiError(400, 'EDIT_WINDOW_EXPIRED', 'Edit window (15 minutes) guzar chuki hai.');
+        throw new ApiError(400, 'EDIT_WINDOW_EXPIRED', 'The edit window (15 minutes) has passed.');
       }
       await client.query('UPDATE messages SET body = $2, edited_at = now() WHERE id = $1::uuid', [id, body.body]);
     });
@@ -584,9 +584,9 @@ router.delete(
       const message = rows[0];
       if (!message) throw new ApiError(404, 'MESSAGE_NOT_FOUND', 'Message not found.');
       if (message.deleted_at) return;
-      if (message.call_id) throw new ApiError(400, 'NOT_DELETABLE', 'Call history delete nahi ho sakti.');
-      if (message.efy_amount) throw new ApiError(400, 'NOT_DELETABLE', 'EFY transfers delete nahi ho sakte.');
-      if (message.request_amount) throw new ApiError(400, 'NOT_DELETABLE', 'Payment request delete karne ke bajaye cancel karein.');
+      if (message.call_id) throw new ApiError(400, 'NOT_DELETABLE', 'Call history cannot be deleted.');
+      if (message.efy_amount) throw new ApiError(400, 'NOT_DELETABLE', 'EFY transfers cannot be deleted.');
+      if (message.request_amount) throw new ApiError(400, 'NOT_DELETABLE', 'Cancel the payment request instead of deleting it.');
       await client.query(
         "UPDATE messages SET deleted_at = now(), body = '', shared_post_id = NULL WHERE id = $1::uuid",
         [id],
@@ -611,7 +611,7 @@ router.post(
       );
       const message = rows[0];
       if (!message) throw new ApiError(404, 'MESSAGE_NOT_FOUND', 'Message not found.');
-      if (message.deleted_at) throw new ApiError(400, 'MESSAGE_DELETED', 'Deleted message par reaction nahi de sakte.');
+      if (message.deleted_at) throw new ApiError(400, 'MESSAGE_DELETED', 'You cannot react to a deleted message.');
       const removed = await client.query(
         'DELETE FROM message_reactions WHERE message_id = $1::uuid AND user_id = $2::uuid AND emoji = $3',
         [id, req.user.id, body.emoji],
@@ -651,20 +651,20 @@ router.post(
       );
       const message = rows[0];
       if (!message) throw new ApiError(404, 'MESSAGE_NOT_FOUND', 'Message not found.');
-      if (!message.request_amount) throw new ApiError(400, 'NOT_A_REQUEST', 'Ye payment request nahi hai.');
-      if (message.deleted_at) throw new ApiError(409, 'MESSAGE_DELETED', 'Ye request delete ho chuki hai.');
+      if (!message.request_amount) throw new ApiError(400, 'NOT_A_REQUEST', 'This is not a payment request.');
+      if (message.deleted_at) throw new ApiError(409, 'MESSAGE_DELETED', 'This request has been deleted.');
       if ((message.request_status || 'pending') !== 'pending') {
-        throw new ApiError(409, 'REQUEST_CLOSED', 'Ye request pehle hi close ho chuki hai.');
+        throw new ApiError(409, 'REQUEST_CLOSED', 'This request is already closed.');
       }
       const requesterId = message.sender_id;
       const payerId = message.receiver_id;
       if (body.action === 'cancel') {
-        if (req.user.id !== requesterId) throw new ApiError(403, 'FORBIDDEN', 'Sirf requester request cancel kar sakta hai.');
+        if (req.user.id !== requesterId) throw new ApiError(403, 'FORBIDDEN', 'Only the requester can cancel the request.');
         await client.query("UPDATE messages SET request_status = 'cancelled' WHERE id = $1::uuid", [id]);
         return { status: 'cancelled' };
       }
       if (req.user.id !== payerId) {
-        throw new ApiError(403, 'FORBIDDEN', body.action === 'pay' ? 'Sirf receiver request pay kar sakta hai.' : 'Sirf receiver request decline kar sakta hai.');
+        throw new ApiError(403, 'FORBIDDEN', body.action === 'pay' ? 'Only the receiver can pay the request.' : 'Only the receiver can decline the request.');
       }
       if (body.action === 'decline') {
         await client.query("UPDATE messages SET request_status = 'declined' WHERE id = $1::uuid", [id]);
@@ -681,7 +681,7 @@ router.post(
       const payer = userRows.find((item) => item.id === payerId);
       const requester = userRows.find((item) => item.id === requesterId);
       if (!payer || !requester) throw new ApiError(404, 'USER_NOT_FOUND', 'User not found.');
-      if (!requester.address) throw new ApiError(400, 'NO_RECIPIENT_WALLET', 'Requester ka EFY wallet active nahi hai.');
+      if (!requester.address) throw new ApiError(400, 'NO_RECIPIENT_WALLET', 'The requester\'s EFY wallet is not active.');
       await assertNotBlocked(client, payerId, requesterId);
       const settings = await getPlatformSettings(client);
       assertTipWithinLimit(await tipLimitStatus(client, settings, payerId), amount);

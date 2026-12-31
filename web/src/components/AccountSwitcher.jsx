@@ -7,6 +7,7 @@ import { Avatar } from './Avatar.jsx';
 import { Spinner } from './ui.jsx';
 import { MAX_ACCOUNTS } from '../lib/accounts.js';
 import { cx } from '../lib/format.js';
+import { useBackHandler } from '../lib/backNav.js';
 
 export function AccountSwitcher({ open, onClose }) {
   const {
@@ -14,6 +15,7 @@ export function AccountSwitcher({ open, onClose }) {
   } = useApp();
   const navigate = useNavigate();
   const [busy, setBusy] = useState('');
+  useBackHandler(() => onClose?.(), open);
 
   if (!open) return null;
 
